@@ -1,0 +1,4 @@
+*
+!requirements.txt
+!slo_demo/
+slo_demo/__pycache__/
