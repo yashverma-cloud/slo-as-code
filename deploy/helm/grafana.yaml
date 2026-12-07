@@ -14,13 +14,14 @@ initChownData:
 admin:
   existingSecret: grafana-admin
 
-# Grafana 13 needs about 270 MB to start (it embeds an API server and a search index): it was OOM-killed at 256Mi.
+# Grafana 13 embeds an API server and a search index: it was OOM-killed at a 256Mi limit, and used 270 to 410 MiB in
+# the measured runs.
 resources:
   requests:
     cpu: 50m
     memory: 256Mi
   limits:
-    memory: 512Mi
+    memory: 640Mi
 
 grafana.ini:
   analytics:

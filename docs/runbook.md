@@ -119,7 +119,7 @@ Nothing outside the clone is left behind except the images in Docker's cache.
 | Symptom | Look at | Usual cause |
 |---|---|---|
 | `make up` stops at a Helm release | `kubectl -n monitoring get pods`, then `kubectl -n monitoring describe pod <pod>` | An image still pulling (Helm waits 5 minutes), or a container out of memory |
-| Grafana restarts, `OOMKilled` | `kubectl -n monitoring describe pod -l app.kubernetes.io/name=grafana` | Grafana 13 needs about 300 MiB; its limit is 512Mi in `deploy/helm/grafana.yaml` |
+| Grafana restarts, `OOMKilled` | `kubectl -n monitoring describe pod -l app.kubernetes.io/name=grafana` | Grafana 13 used 270 to 410 MiB in the measured runs; its limit is 640Mi in `deploy/helm/grafana.yaml` |
 | A target is down in `make status` | `kubectl -n monitoring logs deploy/otel-collector` | The collector restarting, or a changed port; `make lint` checks the ports line up |
 | Panels show no data | `make status`: targets, then the numbers | No traffic (`make load`), or the service cannot reach the collector: `kubectl -n demo logs deploy/slo-demo` |
 | Old pods still listed in "Requests per second by pod" | wait 5 minutes | The collector keeps a series for 5 minutes after its last update |
