@@ -40,7 +40,9 @@ check_yamllint() {
   local files
   files=$(yamllint --list-files . | wc -l)
   (( files > 0 )) || die "yamllint found no YAML files"
-  yamllint --strict .
+  # One line per problem; in GitHub Actions yamllint would otherwise write workflow annotations, and the selftest's
+  # planted errors would show as errors on the pull request.
+  yamllint --strict --format parsable .
   echo "    ok: $files files"
 }
 
