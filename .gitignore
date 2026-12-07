@@ -1,0 +1,9 @@
+# Pinned CLI tools, chart archives, rendered manifests and caches (scripts/tools.sh, scripts/lib.sh)
+/bin/
+/.cache/
+/.venv/
+
+# Cluster access for the local kind cluster
+/.kube/
+
+__pycache__/

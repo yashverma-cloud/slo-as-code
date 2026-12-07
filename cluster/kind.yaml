@@ -1,0 +1,11 @@
+# One node: the whole stack fits on it, and a laptop keeps its memory for the stack (see docs/case-study-notes.md).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: KubeletConfiguration
+        # The kubelet refreshes mounted ConfigMaps when it syncs a pod, every minute by default. The service reads its
+        # fault settings and the load generator its rate from mounted ConfigMaps, so a change should land in seconds.
+        syncFrequency: 10s
