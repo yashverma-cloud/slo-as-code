@@ -1,0 +1,46 @@
+# promtool test rules: two pods of the service, one series per status class and latency bucket, and what the
+# recording rules must make of them. Run by scripts/lint.sh (make lint, CI).
+rule_files:
+  - ../slo-demo.rules.yml
+
+evaluation_interval: 15s
+# rate() extrapolates in floating point (18.999999999999996 for 19): compare with a tolerance.
+fuzzy_compare: true
+
+tests:
+  - interval: 15s
+    input_series:
+      # Pod a: 10 requests/s, all 2xx. Pod b: 9 requests/s 2xx and 1 request/s 5xx (15 s apart: 150, 135 and 15 more).
+      - series: 'slo_demo_requests_total{job="slo-demo", instance="a", http_route="/work", status_class="2xx"}'
+        values: '0+150x8'
+      - series: 'slo_demo_requests_total{job="slo-demo", instance="b", http_route="/work", status_class="2xx"}'
+        values: '0+135x8'
+      - series: 'slo_demo_requests_total{job="slo-demo", instance="b", http_route="/work", status_class="5xx"}'
+        values: '0+15x8'
+      # Another route must not count.
+      - series: 'slo_demo_requests_total{job="slo-demo", instance="a", http_route="/healthz", status_class="2xx"}'
+        values: '0+1500x8'
+      # Latency buckets of pod a: 8 of 10 requests/s within 5 ms, all within 10 ms.
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", instance="a", http_route="/work", le="0.005"}'
+        values: '0+120x8'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", instance="a", http_route="/work", le="0.01"}'
+        values: '0+150x8'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", instance="a", http_route="/work", le="+Inf"}'
+        values: '0+150x8'
+    promql_expr_test:
+      - expr: status_class:slo_demo_requests:rate1m
+        eval_time: 2m
+        exp_samples:
+          - labels: 'status_class:slo_demo_requests:rate1m{status_class="2xx"}'
+            value: 19
+          - labels: 'status_class:slo_demo_requests:rate1m{status_class="5xx"}'
+            value: 1
+      - expr: le:http_server_request_duration_seconds_bucket:rate1m
+        eval_time: 2m
+        exp_samples:
+          - labels: 'le:http_server_request_duration_seconds_bucket:rate1m{le="0.005"}'
+            value: 8
+          - labels: 'le:http_server_request_duration_seconds_bucket:rate1m{le="0.01"}'
+            value: 10
+          - labels: 'le:http_server_request_duration_seconds_bucket:rate1m{le="+Inf"}'
+            value: 10

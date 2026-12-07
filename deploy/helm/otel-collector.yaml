@@ -1,0 +1,74 @@
+# The OpenTelemetry Collector from the open-telemetry chart: one replica that receives the service's metrics over
+# OTLP/HTTP and exposes them on a Prometheus endpoint for Prometheus to scrape. scripts/lib.sh adds the image digest.
+mode: deployment
+fullnameOverride: otel-collector
+
+image:
+  # The core distribution: the Kubernetes one (otelcol-k8s) has no Prometheus exporter.
+  repository: otel/opentelemetry-collector
+command:
+  name: otelcol
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi  # the chart sets GOMEMLIMIT to 80 percent of this, and memory_limiter works from it
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+ports:
+  otlp:
+    enabled: false  # the service sends OTLP over HTTP
+  otlp-http:
+    enabled: true
+  jaeger-compact:
+    enabled: false
+  jaeger-thrift:
+    enabled: false
+  jaeger-grpc:
+    enabled: false
+  zipkin:
+    enabled: false
+  metrics:
+    enabled: true  # the collector's own telemetry, port 8888
+  prom-exporter:
+    enabled: true
+    containerPort: 8889
+    servicePort: 8889
+    protocol: TCP
+
+# The chart merges this into its default configuration; null removes a default.
+config:
+  receivers:
+    jaeger: null
+    zipkin: null
+    prometheus: null
+    otlp:
+      protocols:
+        grpc: null
+        http:
+          endpoint: ${env:MY_POD_IP}:4318
+  exporters:
+    debug: null
+    prometheus:
+      endpoint: ${env:MY_POD_IP}:8889
+      # A series no longer updated (a pod that went away) is dropped after this long.
+      metric_expiration: 5m
+  service:
+    pipelines:
+      logs: null
+      traces: null
+      metrics:
+        receivers: [otlp]
+        processors: [memory_limiter, batch]
+        exporters: [prometheus]
