@@ -41,12 +41,69 @@ the burn-rate alerts, proved with induced failures. Each step appends its own se
 
 ## Results (step 1, measured 7 Dec 2026 on a laptop: WSL2, 8 CPUs, 3.8 GiB of memory)
 
-BASELINE_RESULTS
+Every number below comes from a command's own output; `docs/baseline.md` has the baseline's raw output.
+
+| Step | Measured |
+|---|---|
+| `make tools`, nothing downloaded | 64 s for the eight tools |
+| `make up`, no cluster (final pass) | 384 s: cluster 83 s, service image 21 s, Prometheus and Alertmanager 78 s, collector 19 s, Grafana 148 s, the service and the load generator 16 s, first metrics in Prometheus 17 s. An earlier pass took 385 s. Most of it is pulling images into the new node. |
+| `make up` again, nothing changed | 14 s, nothing restarted; 86 s before the two fixes below (Grafana restarted, the image loaded again) |
+| Idle node, 15 s after the control plane was ready | 620 to 750 MiB over three cluster creations (`docker stats`) |
+| The node 2 minutes after `make up` | 1.59 GiB of 3.78 GiB (`docker stats`); the stack's pods 693 MiB, 411 MiB of it Grafana while it settles |
+| `make status` | all 5 scrape targets up; all 10 dashboard panels return data through Grafana |
+| `make faults ERROR_RATE=0.2 LATENCY_MS=150` | applied by the two pods after 13 and 14 s; the next minute: 19.1 % of requests 5xx, p50 175 ms and p99 248 ms (estimates from the 100 to 250 ms bucket) |
+| `make faults` to clear them | applied after 11 s |
+| `make load RATE=40`, then back to 20 | applied after 7 s and 3 s; at 40 req/s: p50 7.8 ms, p99 23.6 ms, no errors |
+| Baseline: 20 req/s for 10 minutes, no faults, on the fresh stack | 12,014 requests (20.02 per second), 0 errors; p50 7.1 ms, p95 21.2 ms, p99 24.3 ms (histogram); the load generator's own view: 11,800 sent, all 200, median p99 22.9 ms, slowest request 39.5 ms. The stack's pods 0.32 cores and 673 MiB; the whole node 0.80 cores and 1,586 MiB; no restarts. Details in `docs/baseline.md` |
+| Baseline, an earlier run on an older stack (Grafana restarted 3 minutes before) | 12,011 requests, 0 errors; p50 7.7 ms, p95 20.5 ms, p99 24.2 ms; the stack's pods 546 MiB, the difference almost all Grafana (274 MiB against 386 MiB) |
+| `make smoke` | the image (56 MB) runs read-only as uid 10001; a fault change applied 0.5 to 0.6 s after the file changed, with no restart |
+| `make lint` | 9 checks in 8.7 s locally |
+| `make selftest` | 15 of 15 planted errors caught, 28 s locally |
+| CI, first run on the pull request | green: lint 20 s, selftest 26 s, smoke 25 s |
+| `make down` | 12 to 14 s |
+
+`make selftest` in CI, on the second push (temporary paths shortened, long lines cut):
+
+```text
+==> one planted error per copy; each must make its check fail
+    caught  yamllint     a key given twice in a manifest
+            ./deploy/app/namespace.yaml:3:1: [error] duplication of key "kind" in mapping (key-duplicates)
+    caught  pins         an image by tag, not by digest
+            error: app.yaml: Deployment loadgen: image slo-demo:latest is not pinned by digest (or is not APP_IMAGE slo-demo:0.1.0)
+    caught  pins         an action by tag, not by commit
+            error: ci.yaml: job lint: actions/checkout@v7 is not pinned to a commit
+    caught  kubeconform  a misspelled field in a Deployment
+            .../rendered/app.yaml - Deployment slo-demo is invalid: problem validating schema. Check JSON formatting: jsonschema validation 
+    caught  prometheus   a scrape timeout longer than the scrape interval
+            FAILED: parsing YAML file .../prometheus/config/prometheus.yml: global scrape timeout greater than scrape interval
+    caught  rules        broken PromQL in a recording rule
+            rules/slo-demo.rules.yml: 7:15: group "slo-demo-dashboard", rule 1, "status_class:slo_demo_requests:rate1m": could not parse exp
+    caught  rules        a wrong expected value in a rule unit test
+            FAILED:
+    caught  alertmanager a route to a receiver that does not exist
+            Checking '.../alertmanager/alertmanager.yml'  FAILED: undefined receiver "nobody" used in route
+    caught  collector    a pipeline exporter that is not configured
+            Error: service::pipelines::metrics: references exporter "debug" which is not configured
+    caught  collector    the service sending its metrics to the wrong port
+            error: the service sends to 'http://otel-collector.monitoring.svc:4317', which does not match the collector's OTLP/HTTP receiver
+    caught  dashboards   a missing comma in a dashboard
+            error: slo-demo.json: not valid JSON: Expecting ',' delimiter: line 7 column 3 (char 400)
+    caught  dashboards   broken PromQL in a panel
+            error: slo-demo.json: panel 4 ('Latency p99'), query A: .../queries.yml: 9:11: group "dashboard-queries", rule 3, "dashboard:slo
+    caught  dashboards   a panel reading a data source that does not exist
+            error: slo-demo.json: panel 2 ('Requests per second'): unknown data source {'type': 'prometheus', 'uid': 'prom'} (known: {'prome
+    caught  dashboards   two panels on top of each other
+            error: slo-demo.json: panel 3 ('Errors (5xx share)') overlaps slo-demo.json: panel 2 ('Requests per second')
+    caught  unit         the service accepting an error rate above 1
+            FAILED (failures=1)
+
+==> all 15 planted errors caught
+```
 
 ## Found along the way
 
-- Grafana 13 was killed for running out of memory at a 256Mi limit, and its liveness probe restarted it in a loop: it
-  embeds an API server and a search index, and settles at about 295 MiB. The limit is 512Mi.
+- Grafana 13 ran out of memory at a 256Mi limit and was killed (OOMKilled) while starting: it embeds an API server
+  and a search index. It used 270 to 410 MiB in the measured runs, and its limit is now 640Mi.
 - The Grafana chart's generated admin password restarted Grafana on the first `make up` after an install. The chart
   renders the password twice, once for the Secret and once for the checksum annotation on the pod; on install both
   calls make a new random value, and on upgrade both read the stored one, so the checksum changes once and the pod

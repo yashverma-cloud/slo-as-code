@@ -51,9 +51,10 @@ make load           # back to the default, 20
 ```
 
 The rate is in the ConfigMap `loadgen`. The script patches it, waits until the load generator logs the new rate and
-prints how long that took: usually 10 to 60 seconds, the time the kubelet takes to update a mounted ConfigMap. The
-load is open loop: requests go out on schedule whether or not earlier ones have answered, each on a new connection,
-so a slow service cannot slow the load down and every request can reach either pod.
+prints how long that took: 3 to 14 seconds in the measured runs, the time the kubelet takes to update a mounted
+ConfigMap (the kind config makes it sync every 10 seconds instead of every minute). The load is open loop: requests go
+out on schedule whether or not earlier ones have answered, each on a new connection, so a slow service cannot slow the
+load down and every request can reach either pod.
 
 ## Inject faults
 
@@ -63,9 +64,9 @@ make faults                                  # clear both
 ```
 
 The settings are in the ConfigMap `slo-demo-faults`. The script waits until every service pod logs
-`applied faults: ...` and prints how long each took. The dashboard's "Now" row and the error ratio panel show the
-change within about a minute (one-minute rate windows). The "Injected faults" panel shows what the pods report they
-apply, so the cause and the effect sit side by side.
+`applied faults: ...` and prints how long each took (11 to 14 seconds in the measured runs). The dashboard's "Now"
+row and the error ratio panel show the change within about a minute (one-minute rate windows). The "Injected
+faults" panel shows what the pods report they apply, so the cause and the effect sit side by side.
 
 Values outside the range (error rate 0 to 1, latency 0 to 10000 ms) are refused by the script; if one reaches a pod
 anyway, the pod keeps its previous setting and logs a warning.
