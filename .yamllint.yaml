@@ -1,0 +1,14 @@
+extends: default
+
+ignore: |
+  /bin/
+  /.cache/
+  /.kube/
+  /.venv/
+
+rules:
+  document-start: disable
+  line-length:
+    max: 140
+  truthy:
+    check-keys: false  # GitHub Actions uses a bare "on:" key

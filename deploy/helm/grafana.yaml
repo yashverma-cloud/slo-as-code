@@ -1,0 +1,72 @@
+# Grafana from the grafana-community chart (the distroless image), with its data source and dashboards provisioned
+# from Git: the dashboards come from the ConfigMap `grafana-dashboards`, built from dashboards/ by scripts/lib.sh.
+# No persistence: everything Grafana shows is provisioned. scripts/lib.sh adds the image digest.
+testFramework:
+  enabled: false
+persistence:
+  enabled: false
+initChownData:
+  enabled: false
+
+# The admin login comes from the Secret grafana-admin, which `make up` creates once with a random password (`make
+# grafana-password` prints it). Left to the chart, the generated password changes the pod's checksum annotation on
+# the first upgrade after the install, and that restarts Grafana.
+admin:
+  existingSecret: grafana-admin
+
+# Grafana 13 embeds an API server and a search index: it was OOM-killed at a 256Mi limit, and used 270 to 410 MiB in
+# the measured runs.
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+  limits:
+    memory: 640Mi
+
+grafana.ini:
+  analytics:
+    check_for_updates: false
+    check_for_plugin_updates: false
+    reporting_enabled: false
+    feedback_links_enabled: false
+  news:
+    news_feed_enabled: false
+  plugins:
+    # Grafana installs a few app plugins from grafana.com at start-up unless told not to; this stack needs none.
+    preinstall_disabled: true
+  # Viewers need no login: the dashboards are read-only. The admin password is generated into a Secret.
+  auth.anonymous:
+    enabled: true
+    org_role: Viewer
+  dashboards:
+    default_home_dashboard_path: /var/lib/grafana/dashboards/default/slo-demo.json
+
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus-server.monitoring.svc
+        isDefault: true
+        editable: false
+        jsonData:
+          timeInterval: 15s  # the scrape interval, so that $__rate_interval covers at least four scrapes
+
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: default
+        orgId: 1
+        type: file
+        disableDeletion: true
+        allowUiUpdates: false
+        updateIntervalSeconds: 30
+        options:
+          path: /var/lib/grafana/dashboards/default
+
+dashboardsConfigMaps:
+  default: grafana-dashboards

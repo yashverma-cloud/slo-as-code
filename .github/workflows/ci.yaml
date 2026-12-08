@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+# Every job installs its tools with scripts/tools.sh (versions and sha256 from versions.env) and runs the same script
+# as the matching make target, so a green `make lint`, `make selftest` and `make smoke` locally means a green CI.
+jobs:
+  lint:
+    name: make lint (yamllint, pins, kubeconform, promtool, amtool, otelcol, dashboards, unit tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned tools from versions.env
+        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol
+      - name: Run every check
+        run: scripts/lint.sh
+
+  selftest:
+    name: make selftest (every check fails on a planted error)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned tools from versions.env
+        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol
+      - name: Plant one error per check in a copy of the repository
+        run: scripts/selftest.sh
+
+  image:
+    name: make smoke (build the service image, run it read-only, change its faults at runtime)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test the image
+        run: scripts/smoke.sh

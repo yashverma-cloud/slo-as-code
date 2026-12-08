@@ -1,0 +1,127 @@
+# Prometheus and Alertmanager from the prometheus-community `prometheus` chart: the server alone, with none of the
+# chart's exporters, and no operator or CRDs. Its configuration and rule files are plain files in one ConfigMap.
+# scripts/lib.sh (release_args) adds the image digests from versions.env and every rules/*.rules.yml.
+server:
+  global:
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    evaluation_interval: 15s
+  retention: 7d
+  retentionSize: 1GB
+  persistentVolume:
+    enabled: true  # kind's local-path storage: the data outlives a restart of the pod, not `make down`
+    size: 2Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      memory: 512Mi
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+
+configmapReload:
+  prometheus:
+    resources:
+      requests:
+        cpu: 5m
+        memory: 16Mi
+      limits:
+        memory: 48Mi
+
+serverFiles:
+  # The chart's own rule file keys stay out: every rule file comes from rules/.
+  alerting_rules.yml: null
+  alerts: null
+  recording_rules.yml: null
+  rules: null
+  prometheus.yml:
+    # Every rule file in rules/ lands in /etc/config next to this file (see release_args in scripts/lib.sh).
+    rule_files:
+      - /etc/config/*.rules.yml
+
+# Scrape jobs. The chart's defaults discover every pod and service in the cluster; this stack needs four targets.
+scrapeConfigs:
+  prometheus:
+    enabled: true
+  # The service's metrics, as the collector's Prometheus exporter exposes them. honor_labels keeps the job and
+  # instance labels the exporter sets from the service's resource (service.name and service.instance.id).
+  otel-collector:
+    honor_labels: true
+    static_configs:
+      - targets: [otel-collector.monitoring.svc:8889]
+  # The collector's own telemetry: what it received, what it refused, what it exported.
+  otel-collector-self:
+    static_configs:
+      - targets: [otel-collector.monitoring.svc:8888]
+  alertmanager:
+    static_configs:
+      - targets: [prometheus-alertmanager.monitoring.svc:9093]
+  # CPU and memory of every container, from the kubelet's cAdvisor endpoint through the API server; kept to the two
+  # series the dashboard and docs/baseline.md use.
+  kubernetes-nodes-cadvisor:
+    enabled: true
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: container_cpu_usage_seconds_total|container_memory_working_set_bytes
+        action: keep
+  kubernetes-api-servers:
+    enabled: false
+  kubernetes-nodes:
+    enabled: false
+  kubernetes-service-endpoints:
+    enabled: false
+  kubernetes-service-endpoints-slow:
+    enabled: false
+  prometheus-pushgateway:
+    enabled: false
+  kubernetes-services:
+    enabled: false
+  kubernetes-pods:
+    enabled: false
+  kubernetes-pods-slow:
+    enabled: false
+
+alertmanager:
+  enabled: true
+  persistence:
+    enabled: false  # silences and notification state live in an emptyDir
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  configmapReload:
+    resources:
+      requests:
+        cpu: 5m
+        memory: 16Mi
+      limits:
+        memory: 48Mi
+  # Every alert goes to a receiver with no integrations. Weekend 2 routes the SLO alerts by severity.
+  config:
+    templates: []
+    route:
+      receiver: "null"
+      group_by: [alertname]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+    receivers:
+      - name: "null"
+
+kube-state-metrics:
+  enabled: false
+prometheus-node-exporter:
+  enabled: false
+prometheus-pushgateway:
+  enabled: false

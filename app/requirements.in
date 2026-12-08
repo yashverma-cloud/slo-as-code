@@ -1,0 +1,7 @@
+# The service's direct dependencies. requirements.txt pins these and everything they pull in, with hashes:
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras requirements.in   (pip-tools, Python 3.14)
+fastapi==0.165.2
+uvicorn==0.55.0
+opentelemetry-api==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.1

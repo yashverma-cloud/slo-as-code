@@ -1,0 +1,9 @@
+# Recording rules for the dashboard's current numbers: the /work endpoint's request rate by status class and its
+# latency buckets, summed over the service's pods. Weekend 2 adds the SLO rules next to this file.
+groups:
+  - name: slo-demo-dashboard
+    rules:
+      - record: status_class:slo_demo_requests:rate1m
+        expr: sum by (status_class) (rate(slo_demo_requests_total{job="slo-demo", http_route="/work"}[1m]))
+      - record: le:http_server_request_duration_seconds_bucket:rate1m
+        expr: sum by (le) (rate(http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work"}[1m]))
