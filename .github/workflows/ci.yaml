@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the pinned tools from versions.env
-        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol
+        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol sloth
       - name: Run every check
         run: scripts/lint.sh
 
@@ -36,7 +36,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the pinned tools from versions.env
-        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol
+        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol sloth
       - name: Plant one error per check in a copy of the repository
         run: scripts/selftest.sh
 

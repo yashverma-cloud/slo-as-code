@@ -1,0 +1,156 @@
+# promtool test rules for the live-demo alerts (slo/live-x60/, rules/slo-demo-slos-x60.rules.yml): the same SLOs with
+# time running 60 times faster (a 12-hour period, windows of 1 min to 72 min), so the scenarios in docs/scenarios.md
+# can run in a session. Not production alerts. Synthetic series at the live scrape and evaluation interval (15 s), at
+# 20 requests/s, with 80 minutes of good traffic first so that the longest window (72 min) is full. Run by
+# scripts/lint.sh (make lint, CI).
+#
+# Read the times x60: a minute of errors here stands for an hour. The short windows are no shorter than a minute
+# (slo/live-x60/windows/12h.yml), so the page alerts here stop up to a minute later than a strict x60 would.
+rule_files:
+  - ../slo-demo-slos-x60.rules.yml
+
+evaluation_interval: 15s
+# Sloth writes the SLI recordings, the meta recordings and the alerts as separate groups, and promtool evaluates groups
+# in a random order unless told: the alerts must read the recordings of the same evaluation.
+group_eval_order:
+  - sloth-slo-sli-recordings-slo-demo-x60-requests-availability
+  - sloth-slo-sli-recordings-slo-demo-x60-requests-latency
+  - sloth-slo-meta-recordings-slo-demo-x60-requests-availability
+  - sloth-slo-meta-recordings-slo-demo-x60-requests-latency
+  - sloth-slo-alerts-slo-demo-x60-requests-availability
+  - sloth-slo-alerts-slo-demo-x60-requests-latency
+
+tests:
+  # At 1h20m: a 60-second outage (an hour of outage at x60, 28 % of the budget) and every request slower than 100 ms
+  # for 12 minutes. Both page within a scrape and open a ticket within a minute; the outage's page stops 45 s after it
+  # ends, its ticket 6 minutes after (the 6-minute window), and the same for latency after 1h32m.
+  - name: x60 - a 60-second outage and 12 minutes of slow requests
+    interval: 15s
+    input_series:
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="2xx"}'
+        values: '0+300x320 96000x3 96300+300x83'
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}'
+        values: '0x320 300+300x3 1200x83'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}'
+        values: '0+300x320 96000x47 96300+300x39'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}'
+        values: '0+300x408'
+    promql_expr_test:
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h20m
+        exp_samples: []
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h20m15s
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="page"}'
+            value: 1
+          - labels: '{alertname="SloDemoLatencyBudgetBurnX60", severity="page"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h20m45s
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="page"}'
+            value: 1
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="ticket"}'
+            value: 1
+          - labels: '{alertname="SloDemoLatencyBudgetBurnX60", severity="page"}'
+            value: 1
+          - labels: '{alertname="SloDemoLatencyBudgetBurnX60", severity="ticket"}'
+            value: 1
+      # The outage ends at 1h21m.
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing", alertname="SloDemoAvailabilityBudgetBurnX60"})
+        eval_time: 1h21m45s
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="ticket"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing", alertname="SloDemoAvailabilityBudgetBurnX60"})
+        eval_time: 1h26m45s
+        exp_samples: []
+      # The slow requests end at 1h32m.
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing", alertname="SloDemoLatencyBudgetBurnX60"})
+        eval_time: 1h32m45s
+        exp_samples:
+          - labels: '{alertname="SloDemoLatencyBudgetBurnX60", severity="ticket"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing", alertname="SloDemoLatencyBudgetBurnX60"})
+        eval_time: 1h37m45s
+        exp_samples: []
+
+  # At 1h20m: 10 % errors for 10 minutes. The page when the 1-minute windows reach 7.2 % (43 s), the ticket when the
+  # 24-minute and 72-minute windows hold 10 % of the budget (3.6 min).
+  - name: x60 - 10 % errors for 10 minutes
+    interval: 15s
+    input_series:
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="2xx"}'
+        values: '0+300x320 96270+270x39 107100+300x39'
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}'
+        values: '0x320 30+30x39 1200x39'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}'
+        values: '0+300x400'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}'
+        values: '0+300x400'
+    promql_expr_test:
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h20m30s
+        exp_samples: []
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h20m45s
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="page"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h23m30s
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="page"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h23m45s
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="page"}'
+            value: 1
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="ticket"}'
+            value: 1
+      # The errors end at 1h30m.
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h30m45s
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="ticket"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h35m30s
+        exp_samples: []
+
+  # At 1h20m: 2 % errors for 24 minutes. No page ever; the ticket after 18 minutes (18 hours at x60), until 4.5
+  # minutes after the errors end.
+  - name: x60 - 2 % errors for 24 minutes
+    interval: 15s
+    input_series:
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="2xx"}'
+        values: '0+300x320 96294+294x95 124524+300x39'
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}'
+        values: '0x320 6+6x95 576x39'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}'
+        values: '0+300x456'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}'
+        values: '0+300x456'
+    promql_expr_test:
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h37m45s
+        exp_samples: []
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h38m
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="ticket"}'
+            value: 1
+      # The errors end at 1h44m.
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h48m15s
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurnX60", severity="ticket"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 1h48m30s
+        exp_samples: []
+      - expr: max_over_time(ALERTS{severity="page"}[34m])
+        eval_time: 1h54m
+        exp_samples: []
