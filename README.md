@@ -5,10 +5,19 @@ with OpenTelemetry, runs on a local kind cluster with the OpenTelemetry Collecto
 Grafana, under steady load from a load generator. Its error rate and latency can be changed while it runs, so every
 failure can be induced, measured and repeated.
 
-The project has two steps. Step 1, this one, builds the platform and the measurable service: the stack, the
-dashboards, the load, a measured baseline and the checks that guard all of it. Step 2 defines the SLOs as code with
-Sloth, which generates the recording rules and multi-window burn-rate alerts, and then shows with induced failures
-which alerts page, which only open a ticket, and which stay quiet.
+Step 1 built the platform and the measurable service: the stack, the dashboards, the load, a measured baseline and
+the checks that guard all of it. Step 2 defines two SLOs as code with Sloth (availability 99.5 % and latency 99 %
+within 100 ms, over 30 days), which generates the recording rules and multi-window burn-rate alerts; Alertmanager
+routes pages and tickets to a local alert log. promtool unit tests replay days of synthetic traffic to show when
+each alert fires, and induced failures on the live stack show which alerts page, which only open a ticket, which
+stay quiet, and where a plain threshold alert gets it wrong ([docs/scenarios.md](docs/scenarios.md)).
+
+In the live run, a threshold alert on a 5 % error rate paged on a 10-minute burst that spent 0.47 % of the month's
+error budget, never fired on a slow 2 % burn that would spend the whole budget four times over in a month, and its p99
+sibling missed a slowdown in which every request missed the latency objective. The burn-rate alerts opened a ticket
+for the slow burn and paged on the slowdown; over full windows they stay quiet through the burst unless it lasts 44
+minutes. The SLO alerts' live timings come from a copy of the SLOs on a clock 60 times faster, and the production
+timings from promtool: [docs/scenarios.md](docs/scenarios.md) says which is which.
 
 | Part | What it does | Version | Installed by |
 |---|---|---|---|
@@ -16,7 +25,9 @@ which alerts page, which only open a ticket, and which stay quiet.
 | loadgen | The same image: steady requests per second to `/work`, open loop, one connection per request | | `deploy/app/` |
 | OpenTelemetry Collector | Receives the service's metrics over OTLP/HTTP and serves them to Prometheus | 0.166.0, chart 0.184.3 | Helm |
 | Prometheus | Scrapes the collector, itself, Alertmanager and the kubelet's cAdvisor; keeps 7 days; recording rules from `rules/` | v3.16.0, chart `prometheus` 31.0.2 | Helm |
-| Alertmanager | Running with a single receiver that sends nowhere, ready for the SLO alerts | v0.35.1 (a subchart) | Helm |
+| Alertmanager | Routes alerts by severity: page and ticket to the alert log | v0.35.1 (a subchart) | Helm |
+| alert log | The service's image again: Alertmanager's webhook receiver, one JSON log line per alert (a stand-in for a pager) | | `deploy/alert-log/` |
+| Sloth | Generates the SLO recording rules and burn-rate alerts from `slo/` (`make slo-generate`) | v0.16.0 | `make tools` |
 | Grafana | Data source and dashboards provisioned from Git; viewers need no login | 13.3.2, chart 14.7.1 | Helm |
 | kind | One node | v0.33.0, Kubernetes v1.37.0 | `make up` |
 
@@ -27,8 +38,9 @@ kube-prometheus-stack chart would add the operator and its CRDs, kube-state-metr
 Grafana: more to run on one laptop node, and rules held in custom resources rather than files.
 
 [docs/architecture.md](docs/architecture.md) has the diagrams, [docs/runbook.md](docs/runbook.md) the day-to-day
-operations, [docs/baseline.md](docs/baseline.md) the measured baseline, and
-[docs/case-study-notes.md](docs/case-study-notes.md) the facts for a write-up.
+operations, [docs/baseline.md](docs/baseline.md) the measured baseline, [docs/scenarios.md](docs/scenarios.md) the
+induced failures, [docs/error-budget-policy.md](docs/error-budget-policy.md) what the team does as the budget runs
+down, and [docs/case-study-notes.md](docs/case-study-notes.md) the facts for a write-up.
 
 ## Quick start
 
@@ -41,6 +53,7 @@ make up                                     # the cluster and the stack, about 6
 make status                                 # pods, targets, the service's numbers, which panels have data
 make grafana                                # http://localhost:3000, the dashboard "SLO demo: the service"
 make faults ERROR_RATE=0.2 LATENCY_MS=150   # 20 percent errors and 150 ms more per request, while it runs
+make alerts                                 # what fires, and what the alert log received
 make faults                                 # clear them
 make down                                   # delete the cluster
 ```
@@ -56,6 +69,9 @@ make down                                   # delete the cluster
 | `make load RATE=<n>` | Set the load in requests per second (0 pauses; default 20) |
 | `make faults ERROR_RATE=<0 to 1> LATENCY_MS=<ms>` | Inject faults; with no values, clear them |
 | `make baseline` | Steady load, no faults, for `MINUTES` (10) at `RATE` (20); writes `docs/baseline.md` |
+| `make slo-generate` | Generate the SLO rules (`rules/*-slos*.rules.yml`) from the Sloth specs in `slo/`; commit the result |
+| `make alerts` | Alerts firing or pending in Prometheus, and the last notifications the alert log received |
+| `make scenarios` | The live failure scenarios, about 2 h 20 min on a fresh cluster; writes `docs/scenarios.md`. `DATA=<file>` also saves what the run read, and `scripts/scenarios.py --render <file>` writes the report again from it |
 | `make grafana`, `make prometheus`, `make alertmanager` | Port-forward to http://localhost:3000, :9090 and :9093 |
 | `make grafana-password` | Print Grafana's admin password (generated by `make up`, never stored in Git) |
 | `make lint` | The CI checks (below) |
@@ -70,10 +86,13 @@ make down                                   # delete the cluster
 app/             the service and the load generator (one image), unit tests, hash-pinned requirements
 cluster/         the kind cluster's config
 dashboards/      Grafana dashboards as JSON, provisioned from a ConfigMap that make up builds
+deploy/alert-log/  Kustomize: the alert log in namespace monitoring
 deploy/app/      Kustomize: namespace demo, the service, the load generator and their two settings ConfigMaps
 deploy/helm/     values for the prometheus, opentelemetry-collector and grafana charts
-docs/            architecture, runbook, baseline, case study notes
-rules/           Prometheus recording rules (*.rules.yml) and their unit tests (tests/)
+docs/            architecture, runbook, baseline, scenarios, error budget policy, case study notes
+rules/           Prometheus rules (*.rules.yml): Sloth's output (*-slos*), threshold alerts, dashboard recordings;
+                 their promtool unit tests in tests/
+slo/             the SLO specs (Sloth); live-x60/ holds the same SLOs on a clock 60 times faster, for live demos
 scripts/         everything make runs
 versions.env     every version, sha256 and image digest
 ```
@@ -93,11 +112,12 @@ ConfigMap and the Kustomize manifests, and checks:
 | pins | every container image pinned by digest (the service's own image is built locally and never pulled), every action pinned by commit, the base and node images pinned by digest | an image by tag; an action by tag |
 | kubeconform | the rendered manifests against the Kubernetes 1.37 schemas, strict | a misspelled field in a Deployment |
 | prometheus | `promtool check config` on the server's rendered `prometheus.yml`, with the rule files it loads | a scrape timeout longer than the scrape interval |
-| rules | `promtool check rules` and the rule unit tests | broken PromQL in a recording rule; a wrong expected value in a test |
-| alertmanager | `amtool check-config` on the rendered `alertmanager.yml` | a route to a receiver that does not exist |
+| slo | Sloth regenerates every rule file into a scratch folder and each must equal the committed one; specs and rule files match one to one; the live spec keeps the production SLOs (names, objectives, queries, alert labels) | a hand edit in a generated rule file; a spec changed without regenerating; the live spec's objective drifting |
+| rules | `promtool check rules`, the rule unit tests (every alert firing and staying quiet, over windows up to 3 days), and each test's rule groups evaluated in dependency order | broken PromQL; a wrong expected value; a page expected 10 minutes early; a rule group left out of a test's order |
+| alertmanager | `amtool check-config` on the rendered `alertmanager.yml`; every alert rule routed to the receiver its severity names (`amtool config routes test`); every webhook wired to the alert log's Service, port and pods | a route to a receiver that does not exist; page alerts falling through to the null receiver; the page receiver on the wrong port |
 | collector | `otelcol validate` on the rendered collector config, and the metrics path: the service's OTLP endpoint matches the collector's receiver, the pipeline ends in the Prometheus exporter, and Prometheus scrapes that port | a pipeline exporter that is not configured; the service sending to the wrong port |
 | dashboards | valid JSON without duplicate keys, unique uids and panel ids, panels inside the grid and not overlapping, known panel types and data sources, every query parsed by promtool | a missing comma; broken PromQL in a panel; an unknown data source; two panels on top of each other |
-| unit | the service's unit tests | the service accepting an error rate above 1 |
+| unit | the service's and the alert log's unit tests | the service accepting an error rate above 1; the alert log giving every alert the notification's status |
 
 Each check says what it evaluated (files, resources, rules, queries, tests) and fails when that count is zero, so a
 pass cannot mean that nothing was checked.
@@ -113,4 +133,9 @@ pass cannot mean that nothing was checked.
   spends most of its time there.
 - Metrics only: the service does not export traces.
 - The pinned checksums are for Linux on x86_64.
-- Alertmanager has no real receiver: alerts arrive with the SLOs in step 2.
+- The alert log stands in for a pager and a ticket queue: it logs what Alertmanager sends and nothing more.
+- The live scenarios run the SLO alerts on a clock 60 times faster (`slo/live-x60/`); their timings are not
+  production timings. The production alerts over their real windows (up to 3 days) are checked by promtool with
+  synthetic series, not live.
+- Prometheus keeps the history of one cluster's life: windows longer than that read over the history there is, so
+  on a new cluster the 6-hour, 1-day and 3-day windows read high and tickets fire early.
