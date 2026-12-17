@@ -11,7 +11,26 @@
   "refresh": "10s",
   "time": {"from": "now-30m", "to": "now"},
   "timepicker": {},
-  "templating": {"list": []},
+  "templating": {
+    "list": [
+      {
+        "type": "custom",
+        "name": "service",
+        "label": "SLO set",
+        "description": "slo-demo: the production SLOs (30 days). slo-demo-x60: the same SLOs on a clock 60 times faster, for the live demo (docs/scenarios.md).",
+        "query": "slo-demo,slo-demo-x60",
+        "current": {"selected": true, "text": "slo-demo", "value": "slo-demo"},
+        "options": [
+          {"selected": true, "text": "slo-demo", "value": "slo-demo"},
+          {"selected": false, "text": "slo-demo-x60", "value": "slo-demo-x60"}
+        ],
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "skipUrlSync": false
+      }
+    ]
+  },
   "annotations": {"list": []},
   "links": [],
   "panels": [
@@ -331,17 +350,326 @@
       "id": 12,
       "type": "row",
       "title": "Error budget",
-      "description": "Weekend 2: the SLO, the error budget left and the burn rates, from the rules Sloth generates.",
+      "description": "The error budget left and how fast it burns, from the rules Sloth generates from slo/. Choose the SLO set at the top: production (30 days) or the live demo (time x60, a 12-hour period).",
       "collapsed": false,
       "gridPos": {"h": 1, "w": 24, "x": 0, "y": 23},
       "panels": []
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "Availability budget left",
+      "description": "Error budget left over the SLO period (30 days; 12 hours for the x60 set), from Sloth's slo:period_error_budget_remaining:ratio. Prometheus here keeps less history than that, so this is the budget left over the history it has. Colours follow docs/error-budget-policy.md: 50 %, 25 % and 0 % left.",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 5, "w": 6, "x": 0, "y": 24},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "color": {"mode": "thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "red", "value": null},
+              {"color": "orange", "value": 0},
+              {"color": "yellow", "value": 0.25},
+              {"color": "green", "value": 0.5}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "slo:period_error_budget_remaining:ratio{sloth_service=\"$service\", sloth_slo=\"requests-availability\"}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Latency budget left",
+      "description": "Error budget left over the SLO period (30 days; 12 hours for the x60 set), from Sloth's slo:period_error_budget_remaining:ratio. Prometheus here keeps less history than that, so this is the budget left over the history it has. Colours follow docs/error-budget-policy.md: 50 %, 25 % and 0 % left.",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 5, "w": 6, "x": 6, "y": 24},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "color": {"mode": "thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "red", "value": null},
+              {"color": "orange", "value": 0},
+              {"color": "yellow", "value": 0.25},
+              {"color": "green", "value": 0.5}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "slo:period_error_budget_remaining:ratio{sloth_service=\"$service\", sloth_slo=\"requests-latency\"}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "Burn rate now (shortest window)",
+      "description": "How fast each SLO spends its budget over its shortest window (5 min; 1 min for the x60 set): 1 spends it in exactly the SLO period. Colours at the alerts' factors: 1, 6 and 14.4.",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 5, "w": 6, "x": 12, "y": 24},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 2,
+          "color": {"mode": "thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 1},
+              {"color": "orange", "value": 6},
+              {"color": "red", "value": 14.4}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "slo:current_burn_rate:ratio{sloth_service=\"$service\", sloth_slo=\"requests-availability\"}",
+          "legendFormat": "availability",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "slo:current_burn_rate:ratio{sloth_service=\"$service\", sloth_slo=\"requests-latency\"}",
+          "legendFormat": "latency",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "stat",
+      "title": "SLO alerts firing",
+      "description": "Burn-rate alerts of the chosen SLO set firing now, by severity. Alertmanager sends pages and tickets to the alert log (make alerts shows what it received).",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 5, "w": 6, "x": 18, "y": 24},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "count(ALERTS{alertstate=\"firing\", sloth_service=\"$service\", severity=\"page\"}) or vector(0)",
+          "legendFormat": "page",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "count(ALERTS{alertstate=\"firing\", sloth_service=\"$service\", severity=\"ticket\"}) or vector(0)",
+          "legendFormat": "ticket",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Availability: burn rate by window",
+      "description": "Each window's error rate divided by the rate the SLO allows: 1 spends the budget in exactly the SLO period. The lines are the alerts' burn-rate factors: a page when both windows of a pair are over 14.4 (5 min and 1 h) or 6 (30 min and 6 h), a ticket over 3 (2 h and 1 day) or 1 (6 h and 3 days). The x60 set uses 1 min, 2 min, 6 min, 24 min and 72 min. A window longer than the history Prometheus holds reads over that history.",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 29},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 2,
+          "min": 0.1,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "scaleDistribution": {"type": "log", "log": 10},
+            "thresholdsStyle": {"mode": "dashed"}
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "transparent", "value": null},
+              {"color": "blue", "value": 1},
+              {"color": "yellow", "value": 3},
+              {"color": "orange", "value": 6},
+              {"color": "red", "value": 14.4}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "sum by (sloth_window) ({__name__=~\"slo:sli_error:ratio_rate.+\", sloth_service=\"$service\", sloth_slo=\"requests-availability\", sloth_window!~\"30d|12h\"}) / scalar(slo:error_budget:ratio{sloth_service=\"$service\", sloth_slo=\"requests-availability\"})",
+          "legendFormat": "{{sloth_window}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Latency: burn rate by window",
+      "description": "Each window's error rate divided by the rate the SLO allows: 1 spends the budget in exactly the SLO period. The lines are the alerts' burn-rate factors: a page when both windows of a pair are over 14.4 (5 min and 1 h) or 6 (30 min and 6 h), a ticket over 3 (2 h and 1 day) or 1 (6 h and 3 days). The x60 set uses 1 min, 2 min, 6 min, 24 min and 72 min. A window longer than the history Prometheus holds reads over that history.",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 29},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 2,
+          "min": 0.1,
+          "color": {"mode": "palette-classic"},
+          "custom": {
+            "fillOpacity": 0,
+            "lineWidth": 1,
+            "scaleDistribution": {"type": "log", "log": 10},
+            "thresholdsStyle": {"mode": "dashed"}
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "transparent", "value": null},
+              {"color": "blue", "value": 1},
+              {"color": "yellow", "value": 3},
+              {"color": "orange", "value": 6},
+              {"color": "red", "value": 14.4}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "sum by (sloth_window) ({__name__=~\"slo:sli_error:ratio_rate.+\", sloth_service=\"$service\", sloth_slo=\"requests-latency\", sloth_window!~\"30d|12h\"}) / scalar(slo:error_budget:ratio{sloth_service=\"$service\", sloth_slo=\"requests-latency\"})",
+          "legendFormat": "{{sloth_window}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "state-timeline",
+      "title": "Alerts firing: the chosen SLO set, and the threshold alerts",
+      "description": "Empty while no alert fires. The SLO set's page and ticket alerts, and the threshold alerts of rules/naive.rules.yml (more than 5 % errors, or a p99 over 500 ms, for 5 minutes) kept to compare with them.",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 37},
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "fixed", "fixedColor": "red"},
+          "mappings": [{"type": "value", "options": {"1": {"text": "firing", "color": "red"}}}],
+          "custom": {"fillOpacity": 80, "lineWidth": 0}
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.8,
+        "legend": {"showLegend": false},
+        "tooltip": {"mode": "single"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "max by (alertname, severity) (ALERTS{alertstate=\"firing\", sloth_service=\"$service\"})",
+          "legendFormat": "{{alertname}} {{severity}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {"type": "prometheus", "uid": "prometheus"},
+          "expr": "max by (alertname) (ALERTS{alertstate=\"firing\", naive=\"true\"})",
+          "legendFormat": "{{alertname}} (threshold)",
+          "range": true
+        }
+      ]
     },
     {
       "id": 13,
       "type": "row",
       "title": "Stack resource use",
       "collapsed": false,
-      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 24},
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 43},
       "panels": []
     },
     {
@@ -349,7 +677,7 @@
       "type": "timeseries",
       "title": "Memory by pod (working set)",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 25},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 44},
       "fieldConfig": {
         "defaults": {
           "unit": "bytes",
@@ -377,7 +705,7 @@
       "type": "timeseries",
       "title": "CPU by pod (cores)",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 25},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 44},
       "fieldConfig": {
         "defaults": {
           "unit": "short",

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # What is running and how it is doing: the node, the pods, the Helm releases, the settings in force, the scrape
-# targets, the service's numbers over the last five minutes, the dashboard's panels and the memory each pod uses.
+# targets, the service's numbers over the last five minutes, the SLOs and alerts, the dashboard's panels and the
+# memory each pod uses.
 source "$(dirname "$0")/lib.sh"
 cluster_exists || die "no cluster named $CLUSTER: run make up"
 
@@ -34,6 +35,12 @@ scripts/prom.py query \
   "latency p99|s|histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket{$work}[5m])))" \
   "injected error rate (highest pod)|ratio|max(slo_demo_fault_error_ratio)" \
   "injected added latency (highest pod)|s|max(slo_demo_fault_added_latency_seconds)"
+
+log "SLOs (rules from slo/): error budget left over the history Prometheus holds, burn rate over the shortest window"
+scripts/prom.py query \
+  "budget left|ratio|sum by (sloth_service, sloth_slo) (slo:period_error_budget_remaining:ratio)" \
+  "burn rate now|count|sum by (sloth_service, sloth_slo) (slo:current_burn_rate:ratio)"
+scripts/prom.py alerts
 
 log "dashboard panels with data, last 5 minutes (queried through Grafana)"
 scripts/prom.py panels slo-demo
