@@ -1,0 +1,65 @@
+# The SLOs of the slo-demo service, as code. `make slo-generate` runs Sloth on this file and writes the recording and
+# alerting rules to rules/slo-demo-slos.rules.yml; `make lint` (and CI) fails if that file is not what Sloth makes
+# of this one. Windows: Sloth's 30-day defaults, from the Google SRE workbook. Page when 2 % of the 30-day budget
+# goes in 1 h (burn rate 14.4) or 5 % in 6 h (6); open a ticket when 10 % goes in 1 day (3) or 3 days (1). Each
+# condition must also hold over a short window (1/12 of the long one), so an alert stops soon after the errors stop.
+#
+# Why these objectives, from the baseline (docs/baseline.md: 20 requests per second for 10 minutes, no faults):
+# - Availability 99.5 %. The healthy service failed 0 of 12,014 requests, so a 0.5 % budget is spent by incidents,
+#   not by normal running. It allows 3.6 hours of total outage in 30 days, or 1 failed request in 200. The service
+#   runs on one node with no redundancy across nodes; 99.9 % would leave 43 minutes a month for every restart, upgrade
+#   and node problem. At 99.5 % a total outage pages after 4.3 minutes; one of 60 seconds does not (it spends 0.46 %
+#   of the budget).
+# - Latency 99 % within 100 ms. The healthy p99 was 24.3 ms and the slowest request 39.5 ms (on the client, connection
+#   included), so 100 ms is 4 times the p99: slow enough to stay quiet on a busy laptop, fast enough that a real
+#   slowdown counts. 100 ms (0.1 s) is a bucket bound of the latency histogram, so requests are counted exactly, not
+#   interpolated.
+# Both count every request to /work, the only endpoint that does work (the probes are not counted).
+version: prometheus/v1
+service: slo-demo
+slos:
+  - name: requests-availability
+    objective: 99.5
+    description: Requests to /work answered without a server error (HTTP 5xx), over 30 days.
+    sli:
+      events:
+        error_query: sum(rate(slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}[{{.window}}]))
+        total_query: sum(rate(slo_demo_requests_total{job="slo-demo", http_route="/work"}[{{.window}}]))
+    alerting:
+      name: SloDemoAvailabilityBudgetBurn
+      labels:
+        category: availability
+      annotations:
+        summary: The slo-demo service is spending its availability error budget too fast (HTTP 5xx on /work).
+        runbook: docs/runbook.md, "When an SLO alert fires"; policy in docs/error-budget-policy.md
+      page_alert:
+        labels:
+          severity: page
+      ticket_alert:
+        labels:
+          severity: ticket
+
+  - name: requests-latency
+    objective: 99
+    description: Requests to /work answered within 100 ms, over 30 days.
+    sli:
+      events:
+        # Slow requests: all of them (the +Inf bucket) minus those within 100 ms (the 0.1 bucket).
+        error_query: |
+          sum(rate(http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}[{{.window}}]))
+          -
+          sum(rate(http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}[{{.window}}]))
+        total_query: sum(rate(http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}[{{.window}}]))
+    alerting:
+      name: SloDemoLatencyBudgetBurn
+      labels:
+        category: latency
+      annotations:
+        summary: The slo-demo service is spending its latency error budget too fast (/work slower than 100 ms).
+        runbook: docs/runbook.md, "When an SLO alert fires"; policy in docs/error-budget-policy.md
+      page_alert:
+        labels:
+          severity: page
+      ticket_alert:
+        labels:
+          severity: ticket

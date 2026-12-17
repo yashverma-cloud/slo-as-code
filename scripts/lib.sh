@@ -88,9 +88,13 @@ render_dashboards() {
     --dry-run=client --output yaml
 }
 
-# render_app [image id]: prints the service and the load generator (deploy/app/, Kustomize), with the image ID in
-# their pod templates (the tag stays the same between builds).
-render_app() { kubectl kustomize deploy/app | sed "s|slo-as-code/image-id: unset|slo-as-code/image-id: ${1:-unset}|"; }
+# render_app [image id]: prints the service and the load generator (deploy/app/, Kustomize) and the alert log
+# (deploy/alert-log/), all from the service's image, with the image ID in their pod templates (the tag stays the same
+# between builds).
+render_app() {
+  { kubectl kustomize deploy/app; echo "---"; kubectl kustomize deploy/alert-log; } \
+    | sed "s|slo-as-code/image-id: unset|slo-as-code/image-id: ${1:-unset}|"
+}
 
 # render_all <dir>: writes every manifest the cluster gets into <dir>, one file per source (the checks read these).
 render_all() {

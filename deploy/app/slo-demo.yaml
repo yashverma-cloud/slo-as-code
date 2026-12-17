@@ -37,7 +37,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: slo-demo
-          image: slo-demo:0.1.0  # APP_IMAGE in versions.env; built by `make up` and loaded into kind, never pulled
+          image: slo-demo:0.2.0  # APP_IMAGE in versions.env; built by `make up` and loaded into kind, never pulled
           imagePullPolicy: Never
           ports:
             - name: http

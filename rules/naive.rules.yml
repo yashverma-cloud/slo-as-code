@@ -1,0 +1,29 @@
+# Threshold alerts of the kind the SLO alerts replace, kept to compare the two on the same failures (docs/scenarios.md):
+# page when more than 5 % of /work requests fail, or the p99 is above 500 ms, measured over 5 minutes, for 5 minutes.
+# They carry naive="true" and route like any page, so their notifications can be timed too. Written by hand, not by
+# Sloth; rules/tests/naive.test.yml shows when they fire.
+groups:
+  - name: naive-thresholds
+    rules:
+      - alert: NaiveErrorRateHigh
+        expr: |
+          sum(rate(slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}[5m]))
+          /
+          sum(rate(slo_demo_requests_total{job="slo-demo", http_route="/work"}[5m]))
+          > 0.05
+        for: 5m
+        labels:
+          severity: page
+          naive: "true"
+        annotations:
+          summary: More than 5 % of /work requests failed over 5 minutes, for 5 minutes (a threshold, not an SLO).
+      - alert: NaiveLatencyP99High
+        expr: |
+          histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work"}[5m])))
+          > 0.5
+        for: 5m
+        labels:
+          severity: page
+          naive: "true"
+        annotations:
+          summary: The p99 of /work was above 500 ms over 5 minutes, for 5 minutes (a threshold, not an SLO).

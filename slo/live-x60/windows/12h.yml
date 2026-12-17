@@ -1,0 +1,28 @@
+# Alert windows for the live demo (slo/live-x60/): Sloth's 30-day windows with time running 60 times faster. Every
+# long window and the period are divided by 60, so the burn-rate factors Sloth derives from them stay 14.4, 6, 3 and 1
+# (2 % of the budget in 1 min, 5 % in 6 min, 10 % in 24 min and 72 min). The short windows are divided by 60 too, but
+# no shorter than 1 minute, four scrapes at 15 s: a rate over 5 or 30 seconds would have one sample or none. A short
+# window only decides how soon an alert stops after the errors stop, so this makes the page alerts stop up to a
+# minute later than a strict x60 would.
+apiVersion: sloth.slok.dev/v1
+kind: AlertWindows
+spec:
+  sloPeriod: 12h          # 30 days / 60
+  page:
+    quick:
+      errorBudgetPercent: 2
+      shortWindow: 1m     # 5 min / 60 = 5 s, raised to 1 min
+      longWindow: 1m      # 1 h / 60
+    slow:
+      errorBudgetPercent: 5
+      shortWindow: 1m     # 30 min / 60 = 30 s, raised to 1 min
+      longWindow: 6m      # 6 h / 60
+  ticket:
+    quick:
+      errorBudgetPercent: 10
+      shortWindow: 2m     # 2 h / 60
+      longWindow: 24m     # 1 day / 60
+    slow:
+      errorBudgetPercent: 10
+      shortWindow: 6m     # 6 h / 60
+      longWindow: 72m     # 3 days / 60

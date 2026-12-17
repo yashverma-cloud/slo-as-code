@@ -40,7 +40,7 @@ get_pip_tool() {
 
 gh_release=https://github.com
 tools=("$@")
-(( ${#tools[@]} )) || tools=(kind kubectl helm kubeconform yamllint promtool amtool otelcol)
+(( ${#tools[@]} )) || tools=(kind kubectl helm kubeconform yamllint promtool amtool otelcol sloth)
 for tool in "${tools[@]}"; do
   case $tool in
     kind) get_tool kind "$KIND_VERSION" \
@@ -62,6 +62,8 @@ for tool in "${tools[@]}"; do
     otelcol) get_tool otelcol "$OTELCOL_VERSION" \
       "$gh_release/open-telemetry/opentelemetry-collector-releases/releases/download/v$OTELCOL_VERSION/otelcol_${OTELCOL_VERSION}_linux_amd64.tar.gz" \
       "$OTELCOL_SHA256" otelcol ;;
+    sloth) get_tool sloth "$SLOTH_VERSION" \
+      "$gh_release/slok/sloth/releases/download/$SLOTH_VERSION/sloth-linux-amd64" "$SLOTH_SHA256" ;;
     *) die "unknown tool: $tool" ;;
   esac
 done

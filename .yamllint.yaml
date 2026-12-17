@@ -8,7 +8,16 @@ ignore: |
 
 rules:
   document-start: disable
+  # Sloth's generated rule files keep Sloth's own layout (long PromQL lines, unindented lists, a leading blank line);
+  # the slo check in scripts/lint.sh proves they are its output, unchanged. Every other rule still applies to them.
+  empty-lines:
+    ignore: &generated |
+      /rules/*-slos.rules.yml
+      /rules/*-slos-*.rules.yml
+  indentation:
+    ignore: *generated
   line-length:
     max: 140
+    ignore: *generated
   truthy:
     check-keys: false  # GitHub Actions uses a bare "on:" key
