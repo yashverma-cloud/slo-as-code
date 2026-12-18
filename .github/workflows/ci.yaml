@@ -12,7 +12,8 @@ concurrency:
   cancel-in-progress: true
 
 # Every job installs its tools with scripts/tools.sh (versions and sha256 from versions.env) and runs the same script
-# as the matching make target, so a green `make lint`, `make selftest` and `make smoke` locally means a green CI.
+# as the matching make target, so a green `make lint`, `make selftest`, `make secret-scan` and `make smoke` locally
+# means a green CI.
 jobs:
   lint:
     name: make lint (yamllint, pins, kubeconform, Sloth, promtool, amtool, otelcol, dashboards, unit tests)
@@ -36,9 +37,23 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the pinned tools from versions.env
-        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol sloth
+        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol sloth gitleaks
       - name: Plant one error per check in a copy of the repository
         run: scripts/selftest.sh
+
+  secrets:
+    name: make secret-scan (gitleaks, every commit on every branch, and the working tree)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # every commit on every branch, not only the pull request's merge commit
+          persist-credentials: false
+      - name: Install the pinned gitleaks from versions.env
+        run: scripts/tools.sh gitleaks
+      - name: Scan the history and the working tree for keys and tokens
+        run: scripts/secret-scan.sh
 
   image:
     name: make smoke (build the image, run it read-only, change faults at runtime, post to the alert log)

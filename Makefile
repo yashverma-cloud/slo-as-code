@@ -14,7 +14,7 @@ export KUBECONFIG := $(CURDIR)/.kube/config
 
 CHECK_TOOLS := helm kubectl kubeconform yamllint promtool amtool otelcol sloth
 
-.PHONY: help tools up down status load faults baseline slo-generate alerts scenarios grafana prometheus alertmanager grafana-password lint selftest smoke test clean
+.PHONY: help tools up down status load faults baseline slo-generate alerts scenarios grafana prometheus alertmanager grafana-password lint selftest secret-scan smoke test clean
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -67,8 +67,12 @@ lint: ## Run the CI checks: yamllint, pins, kubeconform, promtool, Sloth drift, 
 	@scripts/lint.sh
 
 selftest: ## Plant one error per check in a copy of the repo; fails unless every check catches its error
-	@scripts/tools.sh $(CHECK_TOOLS)
+	@scripts/tools.sh $(CHECK_TOOLS) gitleaks
 	@scripts/selftest.sh
+
+secret-scan: ## Scan every commit on every branch, and the working tree, for keys and tokens (gitleaks)
+	@scripts/tools.sh gitleaks
+	@scripts/secret-scan.sh
 
 smoke: ## Build the service image, run it read-only in Docker and change its faults at runtime (no cluster)
 	@scripts/smoke.sh

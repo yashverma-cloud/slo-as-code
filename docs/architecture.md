@@ -10,7 +10,7 @@ The [README](../README.md) has the commands, and the [runbook](runbook.md) the d
 flowchart LR
   person["Engineer: make up, make load, make faults"]
   repo[("Git repo: SLO specs, Helm values, rules, dashboards, manifests")]
-  ci["GitHub Actions: make lint, make selftest, make smoke"]
+  ci["GitHub Actions: make lint, make selftest, make secret-scan, make smoke"]
 
   subgraph cluster["kind cluster slo, one node"]
     kubelet["kubelet with cAdvisor: CPU and memory of every pod"]
