@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Proves that the checks in scripts/lint.sh can fail. First the unmodified copy of the repository must pass every
-# check; then, for each planted error below, a fresh copy gets that one error and the check that should catch it must
-# fail with the expected message. Fails if a check passes, or fails for another reason.
+# Proves that the checks in scripts/lint.sh and the secret scan (scripts/secret-scan.sh) can fail. First the
+# unmodified copy of the repository must pass every check; then, for each planted error below, a fresh copy gets that
+# one error and the check that should catch it must fail with the expected message. Fails if a check passes, or fails
+# for another reason.
 source "$(dirname "$0")/lib.sh"
 
 base=$(mktemp -d)
@@ -21,10 +22,28 @@ copy() {
   ln -s "$CACHE_DIR/kubeconform" "$dir/.cache/kubeconform"
 }
 
+# verdict <check> <the error, in words> <expected message, extended regex> <command...>: runs the check on a copy
+# that holds one planted error, and records whether it failed with the expected message.
+verdict() {
+  local check=$1 what=$2 expected=$3 out
+  shift 3
+  if out=$("$@" 2>&1); then
+    printf '    MISSED  %-12s %s\n' "$check" "$what"
+    missed+=("$check: $what (the check passed)")
+  elif grep -qE -- "$expected" <<<"$out"; then
+    printf '    caught  %-12s %s\n' "$check" "$what"
+    grep -E -m1 -- "$expected" <<<"$out" | cut -c1-160 | sed 's/^ */            /'
+  else
+    printf '    WRONG   %-12s %s: it failed, but without /%s/\n' "$check" "$what" "$expected"
+    tail -5 <<<"$out" | sed 's/^/            /'
+    missed+=("$check: $what (failed for another reason)")
+  fi
+}
+
 # plant <check> <file> <text> <replacement> <expected message, extended regex> <the error, in words>
 # Replaces the first occurrence of the text (it must be there) in a fresh copy, then runs the check on that copy.
 plant() {
-  local check=$1 file=$2 text=$3 replacement=$4 expected=$5 what=$6 dir out
+  local check=$1 file=$2 text=$3 replacement=$4 expected=$5 what=$6 dir
   n=$((n + 1))
   dir="$base/$n-$check"
   copy "$dir"
@@ -36,17 +55,47 @@ if text not in content:
     sys.exit(f"{path.name} does not contain {text!r}")
 path.write_text(content.replace(text, replacement, 1), encoding="utf-8")
 EOF
-  if out=$("$dir/scripts/lint.sh" "$check" 2>&1); then
-    printf '    MISSED  %-12s %s\n' "$check" "$what"
-    missed+=("$check: $what (the check passed)")
-  elif grep -qE -- "$expected" <<<"$out"; then
-    printf '    caught  %-12s %s\n' "$check" "$what"
-    grep -E -m1 -- "$expected" <<<"$out" | cut -c1-160 | sed 's/^ */            /'
+  verdict "$check" "$what" "$expected" "$dir/scripts/lint.sh" "$check"
+  rm -rf "$dir"
+}
+
+# git_copy <dir>: a copy that is also a Git repository, for the secret scan, which reads the history: the working
+# tree committed on main. Plumbing commands only, so no hooks run and no user configuration is needed.
+export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid
+export GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid
+git_copy() {
+  local dir=$1 tree
+  copy "$dir"
+  git -C "$dir" init -q -b main
+  git -C "$dir" add -A -- . ':!bin' ':!.venv'
+  tree=$(git -C "$dir" write-tree)
+  git -C "$dir" update-ref refs/heads/main "$(git -C "$dir" commit-tree -m 'the working tree' "$tree")"
+}
+
+# A GitHub token in the format gitleaks knows (ghp_ and 36 letters or digits), made at run time so that no file in
+# this repository holds one.
+fake_token() {
+  python3 -I -c 'import secrets, string
+print("ghp" "_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36)))'
+}
+
+# plant_secret <tree|history> <the error, in words>: a key in a new file that Git does not track yet, or in a commit
+# on another branch that the working tree never had; the secret scan must report it in that place.
+plant_secret() {
+  local where=$1 what=$2 dir blob tree expected
+  n=$((n + 1))
+  dir="$base/$n-secrets"
+  git_copy "$dir"
+  if [[ $where == tree ]]; then
+    echo "token = $(fake_token)" >"$dir/notes.txt"
+    expected='finding\(s\) in the working tree'
   else
-    printf '    WRONG   %-12s %s: it failed, but without /%s/\n' "$check" "$what" "$expected"
-    tail -5 <<<"$out" | sed 's/^/            /'
-    missed+=("$check: $what (failed for another reason)")
+    blob=$(git -C "$dir" hash-object -w --stdin <<<"token = $(fake_token)")
+    tree=$({ git -C "$dir" ls-tree main; printf '100644 blob %s\tnotes.txt\n' "$blob"; } | git -C "$dir" mktree)
+    git -C "$dir" update-ref refs/heads/planted "$(git -C "$dir" commit-tree -p main -m 'a key' "$tree")"
+    expected='finding\(s\) in the Git history'
   fi
+  verdict secrets "$what" "$expected" "$dir/scripts/secret-scan.sh"
   rm -rf "$dir"
 }
 
@@ -54,6 +103,11 @@ log "the unmodified copy passes every check"
 copy "$base/clean"
 "$base/clean/scripts/lint.sh" >"$base/clean.log" 2>&1 || { cat "$base/clean.log"; die "the unmodified copy fails"; }
 grep -E '^==> [0-9]+ checks passed' "$base/clean.log" | sed 's/^==> /    /'
+rm -rf "$base/clean"
+git_copy "$base/clean"
+"$base/clean/scripts/secret-scan.sh" >"$base/clean.log" 2>&1 ||
+  { cat "$base/clean.log"; die "the unmodified copy fails the secret scan"; }
+echo "    and the secret scan"
 rm -rf "$base/clean"
 
 log "one planted error per copy; each must make its check fail"
@@ -105,6 +159,8 @@ plant unit app/slo_demo/faults.py '0.0 <= value <= 1.0' '0.0 <= value <= 2.0' \
 plant unit app/slo_demo/alertlog.py '"status": alert.get("status", notification.get("status", "")),' \
   '"status": notification.get("status", ""),' \
   'FAILED' 'the alert log giving every alert the status of the whole notification'
+plant_secret tree 'a key in a new file, not yet committed'
+plant_secret history 'a key committed on another branch, never in the working tree'
 
 if (( ${#missed[@]} )); then
   log "${#missed[@]} of $n planted errors were not caught"

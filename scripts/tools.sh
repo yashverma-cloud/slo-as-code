@@ -40,7 +40,7 @@ get_pip_tool() {
 
 gh_release=https://github.com
 tools=("$@")
-(( ${#tools[@]} )) || tools=(kind kubectl helm kubeconform yamllint promtool amtool otelcol sloth)
+(( ${#tools[@]} )) || tools=(kind kubectl helm kubeconform yamllint promtool amtool otelcol sloth gitleaks)
 for tool in "${tools[@]}"; do
   case $tool in
     kind) get_tool kind "$KIND_VERSION" \
@@ -64,6 +64,9 @@ for tool in "${tools[@]}"; do
       "$OTELCOL_SHA256" otelcol ;;
     sloth) get_tool sloth "$SLOTH_VERSION" \
       "$gh_release/slok/sloth/releases/download/$SLOTH_VERSION/sloth-linux-amd64" "$SLOTH_SHA256" ;;
+    gitleaks) get_tool gitleaks "$GITLEAKS_VERSION" \
+      "$gh_release/gitleaks/gitleaks/releases/download/$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz" \
+      "$GITLEAKS_SHA256" gitleaks ;;
     *) die "unknown tool: $tool" ;;
   esac
 done
