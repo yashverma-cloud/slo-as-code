@@ -2,7 +2,7 @@
 
 What is checked before this repository is made public, and what is done right after. Stage 1 runs while it is
 private: every ticked box below was checked on 18 Dec 2026. The boxes marked **stage 2** need the repository to be
-public and are done right after the switch, in the order of the last section.
+public and were done right after the switch, in the order of the last section, also on 18 Dec 2026.
 
 ## Secrets and keys
 
@@ -36,7 +36,8 @@ public and are done right after the switch, in the order of the last section.
 - [x] Commit identities: `git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u` shows the personal address of
   every commit so far, and GitHub's own for the two merges made on github.com. As for gitops-platform, the history
   keeps that address, which is already public there.
-- [ ] **stage 2** New commits use the GitHub noreply address: set `user.email` in the clone, as in gitops-platform's.
+- [x] **stage 2** New commits use the GitHub noreply address: `user.email` is set in the clone, as in
+  gitops-platform's.
 
 ## How readers run it
 
@@ -51,8 +52,14 @@ public and are done right after the switch, in the order of the last section.
   checks, 55 s), `make selftest` (25 of 25, 131 s), `make smoke` (14 s) and `make secret-scan` (2 s) passed.
   Docker's own image cache was not emptied, so the kind node image and the service's base image were local; the new
   node pulled the stack's images.
-- [ ] **stage 2** The same quick start from an anonymous HTTPS clone of the public repository, on a machine with no
-  GitHub credentials: `git clone https://github.com/yashverma-cloud/slo-as-code.git`.
+- [x] **stage 2** The same quick start from an anonymous HTTPS clone of the public repository, on a machine with no
+  GitHub credentials: `git clone https://github.com/yashverma-cloud/slo-as-code.git`. 18 Dec, at the merge of
+  pull request #3, with an empty home folder (no Git or Docker credentials) and no credential helper: `make tools`
+  99 s; `make up` 377 s; `make status`: all 5 scrape targets up and every dashboard panel answered through Grafana
+  (the rate panels had no data yet, 9 s after `make up`); `make faults ERROR_RATE=0.2 LATENCY_MS=150` applied by
+  both pods after 4 and 8 s, and `make alerts` 3 minutes later showed all eight SLO alerts firing and the threshold
+  error alert pending, with four pages and four tickets in the alert log; `make faults` cleared them; `make down`
+  12 s. Docker's image cache was kept, as in the run above.
 
 ## License
 
@@ -64,16 +71,17 @@ public and are done right after the switch, in the order of the last section.
 ## GitHub settings
 
 - [x] Nothing to remove: no deploy keys, Actions secrets or variables (read through the API on 18 Dec).
-- [ ] **stage 2** Protect `main`: pull requests only, with the four CI checks required, for administrators too; no
+- [x] **stage 2** Protect `main`: pull requests only, with the four CI checks required, for administrators too; no
   force pushes or deletions. While the repository is private on GitHub Free, the API refuses branch protection (403);
-  it is enforced once the repository is public. The checks, by their job names:
+  it is enforced once the repository is public. Set on 18 Dec, as for gitops-platform: no approving review needed, so
+  the owner can merge. The checks, by their job names:
   - `make lint (yamllint, pins, kubeconform, Sloth, promtool, amtool, otelcol, dashboards, unit tests)`
   - `make selftest (every check fails on a planted error)`
   - `make secret-scan (gitleaks, every commit on every branch, and the working tree)`
   - `make smoke (build the image, run it read-only, change faults at runtime, post to the alert log)`
-- [ ] **stage 2** Turn on secret scanning and push protection (free for public repositories).
-- [ ] **stage 2** Actions: require approval before workflows run for first-time contributors. The workflow token
-  stays read-only.
+- [x] **stage 2** Turn on secret scanning and push protection (free for public repositories).
+- [x] **stage 2** Actions: require approval before workflows run for first-time contributors (already the setting
+  once the repository was public). The workflow token stays read-only.
 
 ## History
 
