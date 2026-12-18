@@ -4,6 +4,7 @@
   scripts/prom.py query '<title>|<unit>|<PromQL>' ...   one line per series, the value formatted for the unit
   scripts/prom.py targets                              every scrape target and its health
   scripts/prom.py panels <dashboard uid>               runs each panel's queries through Grafana and says which have data
+  scripts/prom.py alerts [n]                           alerts firing or pending, and the alert log's last n notifications
 
 Units: reqps, ratio, s, bytes, cores, count. The functions are also used by scripts/baseline.py.
 """
@@ -16,8 +17,10 @@ import math
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
+from datetime import datetime
 
 PROMETHEUS = "/api/v1/namespaces/monitoring/services/http:prometheus-server:80/proxy"
 
@@ -91,6 +94,41 @@ def print_targets() -> None:
         print(f"    {target['labels'].get('job', '?'):<28} {target['health']:<8} {target['scrapeUrl']}{error}")
 
 
+def parse_time(text: str) -> float:
+    """An RFC 3339 time as Prometheus and Alertmanager write it (nanoseconds, Z) as a Unix time."""
+    text = re.sub(r"(\.\d{6})\d+", r"\1", text).replace("Z", "+00:00")
+    return datetime.fromisoformat(text).timestamp()
+
+
+def alert_log(tail: int = 5000) -> list[dict]:
+    """The notifications the alert log received, one dict per alert (see app/slo_demo/alertlog.py)."""
+    result = subprocess.run(["kubectl", "--namespace", "monitoring", "logs", "deployment/alert-log", "--tail", str(tail)],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"kubectl logs deployment/alert-log: {result.stderr.strip()}")
+    records = []
+    for line in result.stdout.splitlines():
+        with contextlib.suppress(ValueError):
+            record = json.loads(line)
+            if isinstance(record, dict) and record.get("event") == "alert":
+                records.append(record)
+    return records
+
+
+def print_alerts(count: int) -> None:
+    alerts = kubectl_raw("get", f"{PROMETHEUS}/api/v1/alerts")["data"]["alerts"]
+    print(f"    alerts in Prometheus, firing or pending: {len(alerts) or 'none'}")
+    now = time.time()
+    for alert in sorted(alerts, key=lambda a: (a["labels"].get("alertname", ""), a["labels"].get("severity", ""))):
+        since = now - parse_time(alert["activeAt"]) if alert.get("activeAt") else 0
+        print(f"      {alert['state']:<8} {alert['labels'].get('alertname', ''):<36} "
+              f"{alert['labels'].get('severity', ''):<7} for {since / 60:.1f} min")
+    records = alert_log()[-count:]
+    print(f"    the alert log, last {count} notifications: {len(records) or 'none received yet'}")
+    for r in records:
+        print(f"      {r['received']}  {r['receiver']:<7} {r['status']:<9} {r['alertname']:<36} {r['severity']}")
+
+
 @contextlib.contextmanager
 def port_forward(service: str, port: int):
     """A port-forward to a monitoring service on a free local port, for as long as the block runs. Grafana's query API
@@ -115,18 +153,30 @@ def http_json(url: str, body: dict | None = None) -> dict:
         return json.load(response)
 
 
-def panel_data(uid: str, since: str = "now-5m") -> list[tuple[str, int, int]]:
-    """For each panel with queries: its title, how many of its queries returned data through Grafana, and how many it
-    has. Proves the dashboard is provisioned, its data source works and its queries match the metrics."""
+# A panel whose description starts with this has no data while nothing fires (ALERTS has no series then).
+QUIET = "Empty while no alert fires."
+
+
+def panel_data(uid: str, since: str = "now-5m") -> list[tuple[str, int, int, bool]]:
+    """For each panel with queries: its title, how many of its queries returned data through Grafana, how many it has,
+    and whether it is empty while no alert fires. Proves the dashboard is provisioned, its data source works and its
+    queries match the metrics. The dashboard's own variables take their default values: Grafana's query API fills in
+    only its built-in ones ($__rate_interval)."""
     rows = []
     with port_forward("grafana", 80) as grafana:
         dashboard = http_json(f"{grafana}/api/dashboards/uid/{uid}")["dashboard"]
+        variables = {v["name"]: str(v.get("current", {}).get("value", ""))
+                     for v in (dashboard.get("templating") or {}).get("list") or []}
+        fill = re.compile(r"\$\{?(" + "|".join(map(re.escape, variables)) + r")\b\}?") if variables else None
         for panel in dashboard["panels"]:
             targets = panel.get("targets") or []
             if not targets:
                 continue
             queries = [{**t, "datasource": t.get("datasource") or panel.get("datasource"), "intervalMs": 15000,
                         "maxDataPoints": 300} for t in targets]
+            for q in queries:
+                if fill and "expr" in q:
+                    q["expr"] = fill.sub(lambda m: variables[m.group(1)], q["expr"])
             results = http_json(f"{grafana}/api/ds/query", {"from": since, "to": "now", "queries": queries})["results"]
             with_data = 0
             for target in targets:
@@ -134,7 +184,7 @@ def panel_data(uid: str, since: str = "now-5m") -> list[tuple[str, int, int]]:
                 if any(frame["data"]["values"] and any(v is not None for v in frame["data"]["values"][-1])
                        for frame in frames):
                     with_data += 1
-            rows.append((panel["title"], with_data, len(targets)))
+            rows.append((panel["title"], with_data, len(targets), panel.get("description", "").startswith(QUIET)))
     return rows
 
 
@@ -143,11 +193,21 @@ def main(argv: list[str]) -> int:
         print_queries(argv[1:])
     elif argv == ["targets"]:
         print_targets()
+    elif argv[:1] == ["alerts"] and len(argv) <= 2:
+        print_alerts(int(argv[1]) if len(argv) == 2 else 10)
     elif len(argv) == 2 and argv[0] == "panels":
         rows = panel_data(argv[1])
-        for title, with_data, total in rows:
-            print(f"    {'ok' if with_data == total else 'NO DATA':<8} {with_data}/{total} queries  {title}")
-        print(f"    {sum(1 for _, d, t in rows if d == t)} of {len(rows)} panels show data")
+        states = []
+        for title, with_data, total, quiet in rows:
+            # An alerts panel's queries return data only while their alerts fire: any of them may be empty.
+            if quiet:
+                state = "ok" if with_data else "quiet"
+            else:
+                state = "ok" if with_data == total else "NO DATA"
+            states.append(state)
+            print(f"    {state:<8} {with_data}/{total} queries  {title}")
+        shown, quiet = states.count("ok"), states.count("quiet")
+        print(f"    {shown} of {len(rows)} panels show data" + (f"; {quiet} empty while no alert fires" if quiet else ""))
     else:
         print(__doc__, file=sys.stderr)
         return 2

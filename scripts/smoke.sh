@@ -2,12 +2,14 @@
 # Builds the service image and runs it the way the cluster does: as its own non-root user, on a read-only root
 # filesystem, with no capabilities, its fault settings in a mounted folder. Then changes those settings and checks
 # that the running service follows them with no restart: every request fails at error_rate 1, and requests slow down
-# by the added latency. Needs Docker; no cluster.
+# by the added latency. Last, the alert log from the same image receives a notification as Alertmanager sends it,
+# logs one line per alert and refuses what is not a notification. Needs Docker; no cluster.
 source "$(dirname "$0")/lib.sh"
 
 name=slo-demo-smoke
+alertlog=slo-demo-smoke-alertlog
 faults=$(mktemp -d)
-trap 'docker rm --force "$name" >/dev/null 2>&1 || true; rm -rf "$faults"' EXIT
+trap 'docker rm --force "$name" "$alertlog" >/dev/null 2>&1 || true; rm -rf "$faults"' EXIT
 chmod 755 "$faults"
 
 # set_fault <name> <value>: written to a new file and renamed into place, as the kubelet swaps a ConfigMap's files.
@@ -75,4 +77,24 @@ got=$(statuses 5)
 
 log "the service's log of the settings it applied"
 docker logs "$name" 2>&1 | grep -E 'starting with faults|applied faults' | sed 's/^/    /'
+
+log "the alert log (python -m slo_demo.alertlog), run the same way"
+docker run --detach --name "$alertlog" --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --publish 127.0.0.1::8080 "$APP_IMAGE" python -m slo_demo.alertlog >/dev/null
+alert_url="http://$(docker port "$alertlog" 8080/tcp | head -1)"
+alertlog_ready() { [[ $(curl -s -o /dev/null -w '%{http_code}' "$alert_url/healthz") == 200 ]]; }
+wait_until "ready" alertlog_ready
+notification='{"version":"4","status":"firing","receiver":"page","alerts":[
+  {"status":"firing","labels":{"alertname":"SmokeTest","severity":"page"},"startsAt":"2026-01-01T00:00:00Z"},
+  {"status":"resolved","labels":{"alertname":"SmokeTest","severity":"page","pod":"b"},"startsAt":"2026-01-01T00:00:00Z",
+   "endsAt":"2026-01-01T00:01:00Z"}]}'
+got=$(curl -s -w ' %{http_code}' --data "$notification" -H 'Content-Type: application/json' "$alert_url/page" | tr -d '\n')
+echo "    a notification of 2 alerts: $got"
+[[ $got == "logged 2 alerts 200" ]] || die "the alert log did not take the notification"
+got=$(curl -s -o /dev/null -w '%{http_code}' --data 'not json' "$alert_url/page")
+echo "    a body that is not a notification: $got"
+[[ $got == 400 ]] || die "expected status 400 for a body that is not a notification"
+lines=$(docker logs "$alertlog" 2>/dev/null | grep -c '"event":"alert"' || true)
+docker logs "$alertlog" 2>/dev/null | grep '"event":"alert"' | cut -c1-150 | sed 's/^/    /'
+(( lines == 2 )) || die "expected 2 alert lines in the log, got $lines"
 log "smoke test passed"

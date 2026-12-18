@@ -1,0 +1,134 @@
+# promtool test rules for the threshold alerts in rules/naive.rules.yml, on the failures the SLO alerts are tested
+# with (slo-demo-slos-*.test.yml): page when more than 5 % of requests fail over 5 minutes, or the p99 is over 500 ms,
+# for 5 minutes. Synthetic series at the live scrape and evaluation interval (15 s), at 20 requests/s, with 10 minutes
+# of good traffic first. Run by scripts/lint.sh (make lint, CI).
+rule_files:
+  - ../naive.rules.yml
+
+evaluation_interval: 15s
+
+tests:
+  # At 10m: a 60-second outage, and every request 150 ms slower for 20 minutes (from under 100 ms to the 100-250 ms
+  # bucket). The outage keeps the 5-minute error rate over 5 % for 5 minutes 45 s, so the alert pages for 30 s, 4
+  # minutes after the outage ended. The slow requests (six times the usual p99, and every one of them over the SLO's
+  # 100 ms) never take the p99 near 500 ms.
+  - name: naive - a 60-second outage, and every request 150 ms slower
+    interval: 15s
+    input_series:
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="2xx"}'
+        values: '0+300x40 12000x3 12300+300x115'
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}'
+        values: '0x40 300+300x3 1200x115'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}'
+        values: '0+300x40 12000x79 12300+300x39'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.25"}'
+        values: '0+300x160'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.5"}'
+        values: '0+300x160'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}'
+        values: '0+300x160'
+    promql_expr_test:
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 10m
+        exp_samples: []
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 10m15s
+        exp_samples:
+          - labels: '{alertname="NaiveErrorRateHigh", alertstate="pending"}'
+            value: 1
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 15m
+        exp_samples:
+          - labels: '{alertname="NaiveErrorRateHigh", alertstate="pending"}'
+            value: 1
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 15m15s
+        exp_samples:
+          - labels: '{alertname="NaiveErrorRateHigh", alertstate="firing"}'
+            value: 1
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 15m30s
+        exp_samples:
+          - labels: '{alertname="NaiveErrorRateHigh", alertstate="firing"}'
+            value: 1
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 15m45s
+        exp_samples: []
+      - expr: max_over_time(ALERTS{alertname="NaiveLatencyP99High"}[30m])
+        eval_time: 40m
+        exp_samples: []
+
+  # At 10m: 10 % errors for 15 minutes, and every request 600 ms slower for 20 minutes (the 500-750 ms bucket). The
+  # error alert is pending once the 5-minute rate passes 5 % (2.5 min) and pages 5 minutes later; the p99 alert pages
+  # after 5 minutes and 15 s.
+  - name: naive - 10 % errors for 15 minutes, and every request 600 ms slower
+    interval: 15s
+    input_series:
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="2xx"}'
+        values: '0+300x40 12270+270x59 28500+300x59'
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}'
+        values: '0x40 30+30x59 1800x59'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}'
+        values: '0+300x40 12000x79 12300+300x39'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.25"}'
+        values: '0+300x40 12000x79 12300+300x39'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.5"}'
+        values: '0+300x40 12000x79 12300+300x39'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.75"}'
+        values: '0+300x160'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}'
+        values: '0+300x160'
+    promql_expr_test:
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 12m15s
+        exp_samples:
+          - labels: '{alertname="NaiveLatencyP99High", alertstate="pending"}'
+            value: 1
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 12m30s
+        exp_samples:
+          - labels: '{alertname="NaiveErrorRateHigh", alertstate="pending"}'
+            value: 1
+          - labels: '{alertname="NaiveLatencyP99High", alertstate="pending"}'
+            value: 1
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 15m15s
+        exp_samples:
+          - labels: '{alertname="NaiveErrorRateHigh", alertstate="pending"}'
+            value: 1
+          - labels: '{alertname="NaiveLatencyP99High", alertstate="firing"}'
+            value: 1
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 17m30s
+        exp_samples:
+          - labels: '{alertname="NaiveErrorRateHigh", alertstate="firing"}'
+            value: 1
+          - labels: '{alertname="NaiveLatencyP99High", alertstate="firing"}'
+            value: 1
+      # The errors end at 25m, the slow requests at 30m.
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 27m30s
+        exp_samples:
+          - labels: '{alertname="NaiveLatencyP99High", alertstate="firing"}'
+            value: 1
+      - expr: count by (alertname, alertstate) (ALERTS)
+        eval_time: 34m45s
+        exp_samples: []
+
+  # At 10m: 2 % errors for 30 minutes, four times what the availability SLO allows: 30 days of it would spend the
+  # budget four times over. Under the 5 % threshold, so it never even goes pending.
+  - name: naive - 2 % errors for 30 minutes
+    interval: 15s
+    input_series:
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="2xx"}'
+        values: '0+300x40 12294+294x119 47580+300x19'
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}'
+        values: '0x40 6+6x119 720x19'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}'
+        values: '0+300x180'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}'
+        values: '0+300x180'
+    promql_expr_test:
+      - expr: max_over_time(ALERTS[35m])
+        eval_time: 45m
+        exp_samples: []

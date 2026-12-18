@@ -15,7 +15,7 @@ concurrency:
 # as the matching make target, so a green `make lint`, `make selftest` and `make smoke` locally means a green CI.
 jobs:
   lint:
-    name: make lint (yamllint, pins, kubeconform, promtool, amtool, otelcol, dashboards, unit tests)
+    name: make lint (yamllint, pins, kubeconform, Sloth, promtool, amtool, otelcol, dashboards, unit tests)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the pinned tools from versions.env
-        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol
+        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol sloth
       - name: Run every check
         run: scripts/lint.sh
 
@@ -36,12 +36,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the pinned tools from versions.env
-        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol
+        run: scripts/tools.sh helm kubectl kubeconform yamllint promtool amtool otelcol sloth
       - name: Plant one error per check in a copy of the repository
         run: scripts/selftest.sh
 
   image:
-    name: make smoke (build the service image, run it read-only, change its faults at runtime)
+    name: make smoke (build the image, run it read-only, change faults at runtime, post to the alert log)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

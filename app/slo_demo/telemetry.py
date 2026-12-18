@@ -45,6 +45,11 @@ class Telemetry:
         self._requests = meter.create_counter(
             "slo_demo.requests", unit="{request}", description="Requests handled, by route, method and status."
         )
+        # The /work counters for success and failure start at zero, so the error series exists before the first
+        # error: an SLO's error ratio is then 0 rather than missing, and rate() counts the first failures (a series
+        # that first appears with failures already counted loses them).
+        for status_code in (200, 500):
+            self._requests.add(0, self._attributes("/work", "GET", status_code))
         self._duration = meter.create_histogram(
             "http.server.request.duration", unit="s", description="Duration of HTTP server requests."
         )
@@ -67,13 +72,17 @@ class Telemetry:
     def _observe_added_latency(self, _options: CallbackOptions):
         return [Observation(self._current_faults().added_latency_ms / 1000)]
 
-    def record(self, route: str, method: str, status_code: int, seconds: float) -> None:
-        attributes = {
+    @staticmethod
+    def _attributes(route: str, method: str, status_code: int) -> dict[str, str | int]:
+        return {
             "http.route": route,
             "http.request.method": method,
             "http.response.status_code": status_code,
             "status_class": status_class(status_code),
         }
+
+    def record(self, route: str, method: str, status_code: int, seconds: float) -> None:
+        attributes = self._attributes(route, method, status_code)
         self._requests.add(1, attributes)
         self._duration.record(seconds, attributes)
 

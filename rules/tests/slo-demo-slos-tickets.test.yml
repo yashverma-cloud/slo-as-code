@@ -1,0 +1,136 @@
+# promtool test rules for the ticket alerts that Sloth generates from slo/slo-demo.yml (rules/slo-demo-slos.rules.yml),
+# over windows that cannot run live: hours and days. Synthetic series, one sample every 2 minutes at 20 requests/s,
+# with 3 days of good traffic first so that the 3-day window is full when the failure starts; rules are evaluated every
+# 10 minutes to keep the test fast, so the times below are on a 10-minute grid. Run by scripts/lint.sh (make lint, CI).
+#
+# A ticket needs both windows of a pair over the threshold: 2 h and 1 day over 3 times the allowed rate (10 % of the
+# budget spent in a day), or 6 h and 3 days over the allowed rate itself (10 % in 3 days).
+rule_files:
+  - ../slo-demo-slos.rules.yml
+
+evaluation_interval: 10m
+# Sloth writes the SLI recordings, the meta recordings and the alerts as separate groups, and promtool evaluates groups
+# in a random order unless told: the alerts must read the recordings of the same evaluation (at a 10-minute interval
+# the previous one is older than the 5-minute lookback, and the alerts would see nothing).
+group_eval_order:
+  - sloth-slo-sli-recordings-slo-demo-requests-availability
+  - sloth-slo-sli-recordings-slo-demo-requests-latency
+  - sloth-slo-meta-recordings-slo-demo-requests-availability
+  - sloth-slo-meta-recordings-slo-demo-requests-latency
+  - sloth-slo-alerts-slo-demo-requests-availability
+  - sloth-slo-alerts-slo-demo-requests-latency
+
+tests:
+  # At 3d: 2 % of requests fail for 24 hours (4 times the allowed rate, 13 % of the 30-day budget in a day) and, on the
+  # latency side, every request is slower than 100 ms for one hour. The two SLOs read different series, so one group
+  # carries one failure of each.
+  #   Availability: no page ever (2 % is under both page thresholds, 7.2 % and 3 %); a ticket once the last day holds
+  #   1.5 % errors and the last 3 days 0.5 %, both after 18 hours; it stops 4.5 hours after the errors do, when the
+  #   6-hour window drops under 0.5 %.
+  #   Latency: a page at 8.6 minutes (1 h window over 14.4 %), a ticket at 43.2 minutes (1 day over 3 %, 3 days over
+  #   1 %). The page goes on for 28 minutes after recovery (30 min window over 6 %, the 6 h window already is) and the
+  #   ticket for 6 hours (6 h window over 1 %).
+  - name: slow burns open a ticket and do not page
+    interval: 2m
+    input_series:
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="2xx"}'
+        values: '0+2400x2160 5186352+2352x719 6879840+2400x179'
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}'
+        values: '0x2160 48+48x719 34560x179'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}'
+        values: '0+2400x2160 5184000x29 5186400+2400x869'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}'
+        values: '0+2400x3060'
+    # The full alerts (labels and rendered annotations) at the first evaluation where each ticket fires.
+    alert_rule_test:
+      - eval_time: 3d50m
+        alertname: SloDemoLatencyBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              sloth_severity: page
+              category: latency
+              sloth_id: slo-demo-requests-latency
+              sloth_service: slo-demo
+              sloth_slo: requests-latency
+            exp_annotations:
+              title: (page) slo-demo requests-latency SLO error budget burn rate is too fast.
+              summary: The slo-demo service is spending its latency error budget too fast (/work slower than 100 ms).
+              runbook: docs/runbook.md, "When an SLO alert fires"; policy in docs/error-budget-policy.md
+          - exp_labels:
+              severity: ticket
+              sloth_severity: ticket
+              category: latency
+              sloth_id: slo-demo-requests-latency
+              sloth_service: slo-demo
+              sloth_slo: requests-latency
+            exp_annotations:
+              title: (ticket) slo-demo requests-latency SLO error budget burn rate is too fast.
+              summary: The slo-demo service is spending its latency error budget too fast (/work slower than 100 ms).
+              runbook: docs/runbook.md, "When an SLO alert fires"; policy in docs/error-budget-policy.md
+      - eval_time: 3d18h
+        alertname: SloDemoAvailabilityBudgetBurn
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              sloth_severity: ticket
+              category: availability
+              sloth_id: slo-demo-requests-availability
+              sloth_service: slo-demo
+              sloth_slo: requests-availability
+            exp_annotations:
+              title: (ticket) slo-demo requests-availability SLO error budget burn rate is too fast.
+              summary: The slo-demo service is spending its availability error budget too fast (HTTP 5xx on /work).
+              runbook: docs/runbook.md, "When an SLO alert fires"; policy in docs/error-budget-policy.md
+    # What fires, at the evaluations on either side of each change.
+    promql_expr_test:
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 3d
+        exp_samples: []
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 3d10m
+        exp_samples:
+          - labels: '{alertname="SloDemoLatencyBudgetBurn", severity="page"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 3d40m
+        exp_samples:
+          - labels: '{alertname="SloDemoLatencyBudgetBurn", severity="page"}'
+            value: 1
+      # Slow requests end at 3d1h.
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 3d1h20m
+        exp_samples:
+          - labels: '{alertname="SloDemoLatencyBudgetBurn", severity="page"}'
+            value: 1
+          - labels: '{alertname="SloDemoLatencyBudgetBurn", severity="ticket"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 3d1h30m
+        exp_samples:
+          - labels: '{alertname="SloDemoLatencyBudgetBurn", severity="ticket"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 3d6h50m
+        exp_samples:
+          - labels: '{alertname="SloDemoLatencyBudgetBurn", severity="ticket"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 3d7h
+        exp_samples: []
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 3d17h50m
+        exp_samples: []
+      # Errors end at 4d; the ticket stays open until the 6-hour window drops under 0.5 %.
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 4d4h20m
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurn", severity="ticket"}'
+            value: 1
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 4d4h30m
+        exp_samples: []
+      # 24 hours at 2 % and never a page.
+      - expr: max_over_time(ALERTS{alertname="SloDemoAvailabilityBudgetBurn", severity="page"}[30h])
+        eval_time: 4d6h
+        exp_samples: []

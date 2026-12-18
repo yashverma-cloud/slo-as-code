@@ -1,0 +1,56 @@
+# The same SLOs as slo/slo-demo.yml, for the live demo only: time runs 60 times faster. Their real windows (5 minutes
+# to 3 days) and 30-day period cannot play out in a session, so this copy is generated with the windows in
+# windows/12h.yml: every long window and the period divided by 60 (1 h becomes 1 min, 30 days become 12 hours), the
+# same burn-rate factors (14.4, 6, 3, 1). `make lint` fails if the objectives or SLIs here differ from slo/slo-demo.yml.
+#
+# Only the names differ: the service is slo-demo-x60, the alerts end in X60, and everything carries the label
+# time_scale="x60". Timings measured with these rules are wall-clock and include the real pipeline delay (export,
+# scrape, evaluation, Alertmanager), which is not scaled: never multiply them by 60 and call them production timings.
+# Production timings come from the promtool tests of the real rules (rules/tests/slo-demo-slos.test.yml).
+version: prometheus/v1
+service: slo-demo-x60
+labels:
+  time_scale: x60
+slos:
+  - name: requests-availability
+    objective: 99.5
+    description: Requests to /work answered without a server error (HTTP 5xx), over 12 hours (30 days at x60).
+    sli:
+      events:
+        error_query: sum(rate(slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}[{{.window}}]))
+        total_query: sum(rate(slo_demo_requests_total{job="slo-demo", http_route="/work"}[{{.window}}]))
+    alerting:
+      name: SloDemoAvailabilityBudgetBurnX60
+      labels:
+        category: availability
+      annotations:
+        summary: Live demo (time x60) - the availability budget is going too fast; not a production alert.
+      page_alert:
+        labels:
+          severity: page
+      ticket_alert:
+        labels:
+          severity: ticket
+
+  - name: requests-latency
+    objective: 99
+    description: Requests to /work answered within 100 ms, over 12 hours (30 days at x60).
+    sli:
+      events:
+        error_query: |
+          sum(rate(http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}[{{.window}}]))
+          -
+          sum(rate(http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}[{{.window}}]))
+        total_query: sum(rate(http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}[{{.window}}]))
+    alerting:
+      name: SloDemoLatencyBudgetBurnX60
+      labels:
+        category: latency
+      annotations:
+        summary: Live demo (time x60) - the latency budget is going too fast; not a production alert.
+      page_alert:
+        labels:
+          severity: page
+      ticket_alert:
+        labels:
+          severity: ticket

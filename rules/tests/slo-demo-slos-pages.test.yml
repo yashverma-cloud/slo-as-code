@@ -1,0 +1,107 @@
+# promtool test rules for the page alerts that Sloth generates from slo/slo-demo.yml (rules/slo-demo-slos.rules.yml).
+# Synthetic series, one sample a minute at 20 requests/s, with 6 hours of good traffic first so that every page window
+# (5 minutes to 6 hours) is full when the failure starts. Run by scripts/lint.sh (make lint, CI).
+#
+# Availability allows 0.5 % errors and latency 1 % of requests slower than 100 ms, over 30 days. A page needs both
+# windows of a pair over the threshold: 5 min and 1 h over 14.4 times the allowed rate (2 % of the budget spent in an
+# hour), or 30 min and 6 h over 6 times (5 % in 6 hours). Only pages are checked in the second group: with 6 hours of
+# history the 1-day and 3-day ticket windows hold less than their length and read high, so tickets fire early there.
+# The tickets are tested with 3 days of history in slo-demo-slos-tickets.test.yml.
+rule_files:
+  - ../slo-demo-slos.rules.yml
+
+evaluation_interval: 1m
+# Sloth writes the SLI recordings, the meta recordings and the alerts as separate groups, and promtool evaluates groups
+# in a random order unless told: the alerts must read the recordings of the same evaluation.
+group_eval_order:
+  - sloth-slo-sli-recordings-slo-demo-requests-availability
+  - sloth-slo-sli-recordings-slo-demo-requests-latency
+  - sloth-slo-meta-recordings-slo-demo-requests-availability
+  - sloth-slo-meta-recordings-slo-demo-requests-latency
+  - sloth-slo-alerts-slo-demo-requests-availability
+  - sloth-slo-alerts-slo-demo-requests-latency
+fuzzy_compare: true
+
+tests:
+  # At 6h: a 60-second outage (every request fails for one minute) and, on the latency side, 3 minutes in which every
+  # request is slower than 100 ms. They spend 0.46 % and 0.69 % of their 30-day budgets, and nothing may fire, page
+  # or ticket. The two SLOs read different series, so one group carries one failure of each.
+  - name: short blips do not page
+    interval: 1m
+    input_series:
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="2xx"}'
+        values: '0+1200x360 432000x0 433200+1200x119'
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}'
+        values: '0x360 1200+1200x0 1200x119'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}'
+        values: '0+1200x360 432000x2 433200+1200x117'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}'
+        values: '0+1200x481'
+    promql_expr_test:
+      # Right after the outage both short windows are over their thresholds (5 min: 21 % > 7.2 %; 30 min: 3.3 % > 3 %)
+      # and both long ones are under (1 h: 1.7 % < 7.2 %; 6 h: 0.28 % < 3 %). A short window alone would have paged.
+      - expr: sum by (sloth_window) ({__name__=~"slo:sli_error:ratio_rate(5m|30m|1h|6h)", sloth_slo="requests-availability"})
+        eval_time: 6h1m
+        exp_samples:
+          - labels: '{sloth_window="5m"}'
+            value: 0.21052631578947367
+          - labels: '{sloth_window="30m"}'
+            value: 0.0333716915995397
+          - labels: '{sloth_window="1h"}'
+            value: 0.016671376094942073
+          - labels: '{sloth_window="6h"}'
+            value: 0.0027777992711178513
+      - expr: max_over_time(ALERTS{sloth_service="slo-demo"}[2h])
+        eval_time: 8h
+        exp_samples: []
+
+  # At 6h: 10 % of requests fail for an hour (20 times the allowed rate) and, on the latency side, every request is
+  # slower than 100 ms for 15 minutes. Expected: the latency page when 14.4 % of the last hour was slow (8.6 min) and
+  # the availability page when the last hour reaches 7.2 % errors (43.2 min); each stops once its 5-minute window
+  # drops back under the threshold. The first sample at or after each moment is checked, and the one before it.
+  - name: sustained burns page
+    interval: 1m
+    input_series:
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="2xx"}'
+        values: '0+1200x360 433080+1080x59 498000+1200x59'
+      - series: 'slo_demo_requests_total{job="slo-demo", http_route="/work", status_class="5xx"}'
+        values: '0x360 120+120x59 7200x59'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="0.1"}'
+        values: '0+1200x360 432000x14 433200+1200x104'
+      - series: 'http_server_request_duration_seconds_bucket{job="slo-demo", http_route="/work", le="+Inf"}'
+        values: '0+1200x480'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing", severity="page"})
+        eval_time: 6h8m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing", severity="page"})
+        eval_time: 6h9m
+        exp_samples:
+          - labels: '{alertname="SloDemoLatencyBudgetBurn"}'
+            value: 1
+      # Slow requests end at 6h15m; the 5-minute window still holds more than 14.4 % of them until 6h19m.
+      - expr: count by (alertname) (ALERTS{alertstate="firing", severity="page"})
+        eval_time: 6h18m
+        exp_samples:
+          - labels: '{alertname="SloDemoLatencyBudgetBurn"}'
+            value: 1
+      - expr: count by (alertname) (ALERTS{alertstate="firing", severity="page"})
+        eval_time: 6h19m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing", severity="page"})
+        eval_time: 6h43m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing", severity="page"})
+        eval_time: 6h44m
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurn"}'
+            value: 1
+      # Errors end at 7h.
+      - expr: count by (alertname) (ALERTS{alertstate="firing", severity="page"})
+        eval_time: 7h1m
+        exp_samples:
+          - labels: '{alertname="SloDemoAvailabilityBudgetBurn"}'
+            value: 1
+      - expr: count by (alertname) (ALERTS{alertstate="firing", severity="page"})
+        eval_time: 7h2m
+        exp_samples: []

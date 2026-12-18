@@ -63,10 +63,11 @@ for release in $RELEASES; do
   took
 done
 
-log "the service and the load generator (deploy/app/)"
+log "the service and the load generator (deploy/app/), the alert log (deploy/alert-log/)"
 render_app "$image_id" | kubectl apply --server-side --field-manager=slo-as-code --filename -
 kubectl --namespace "$APP_NS" rollout status deployment/slo-demo --timeout 180s
 kubectl --namespace "$APP_NS" rollout status deployment/loadgen --timeout 180s
+kubectl --namespace "$MONITORING_NS" rollout status deployment/alert-log --timeout 180s
 took
 
 log "the service's metrics in Prometheus (service -> collector -> Prometheus)"
